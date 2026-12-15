@@ -1,7 +1,7 @@
 import { expect, mock, test } from 'claude-code/testing'
 import type { CommandRunInput } from 'claude-code'
 
-import { asksForReview, prRef } from './register'
+import { asksForReview, isProse, prRef, sessionNote, viewSig } from './register'
 import { lf, looksWindows, socketPath, toSlash } from './host'
 import { readyEndpoint } from './tsclient'
 import { argCount, declKind, enclosingType, findUsages, receiverOf, resolveDefinition, tokenize } from './definition'
@@ -181,12 +181,16 @@ test('comment on a line, send it to Claude, mark and filter Claude-edited files'
   // The open file's row is highlighted.
   expect((await ui.find({ key: `h:file:${ROOT}::src/a.ts` }))?.props.backgroundColor).toBeDefined()
   expect((await ui.find({ key: `h:file:${ROOT}::new.txt` }))?.props.backgroundColor).toBeUndefined()
-  // No legend until Claude has edited something.
+  // No legend until Claude has edited something, and the note says so.
   expect(await ui.find({ type: 'Text', text: /edited by Claude/ })).toBeUndefined()
+  expect(await ui.find({ type: 'Text', text: /hasn't edited a repo in this session yet/ })).toBeDefined()
 
   // Claude edits a.ts: it is marked, the legend explains the mark, and the filter hides the untouched file.
   await $.tool.call({ tool: 'Edit', file_path: `${ROOT}/src/a.ts`, old_string: 'old2', new_string: 'new2' })
   expect(await ui.find({ type: 'Text', text: /edited by Claude/ })).toBeDefined()
+  // The note follows: this session's repo is now one Claude changed.
+  expect(await ui.find({ type: 'Text', text: /hasn't edited a repo/ })).toBeUndefined()
+  expect(await ui.find({ type: 'Text', text: /^1 repo changed in this session\.$/ })).toBeDefined()
   await ui.press({ key: 'only' })
   expect(await ui.find({ key: `file:${ROOT}::src/a.ts` })).toBeDefined()
   expect(await ui.find({ key: `file:${ROOT}::new.txt` })).toBeUndefined()
@@ -695,6 +699,8 @@ test('by default the pane lists only the repos Claude changed in this session, a
   // A repo Claude touches while the pane is open joins the list.
   await $.tool.call({ tool: 'Edit', file_path: '/w/r2/n.ts', old_string: 'a', new_string: 'b' })
   expect(await repoHeaders(ui)).toEqual(['/w/r4', '/w/r6', '/w/r2'])
+  // And the note counts it.
+  expect(await ui.find({ type: 'Text', text: /^3 repos changed in this session\.$/ })).toBeDefined()
 
   // Folding a repo hides its files.
   await ui.press({ key: 'repo:/w/r6' })
@@ -1420,8 +1426,10 @@ test('usages: only what reaches the definition, tests counted apart', async () =
 test("TypeScript files are answered by the repo's own compiler: chips, types, usages and colours", async ($, on) => {
   const A = "import { load } from './lib'\nexport const item = load(id)\n"
   const asked: string[] = []
+  let changed = '+export const item = load(id)'
   let onlyOne = false
   mock.clock(on)
+  on('tool.call', () => ({ result: {} }))
   on('command.register', () => ({ value: { command: 'changes' } }))
   on('ui.open', () => ({ value: { isPlaced: true } }))
   on('ui.toast', () => ({ value: undefined }))
@@ -1455,7 +1463,7 @@ test("TypeScript files are answered by the repo's own compiler: chips, types, us
     const ok = (stdout: string, exitCode = 0) => ({ value: { exitCode, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } })
     if (args.includes('rev-parse --show-toplevel')) return ok(`${ROOT}\n`)
     if (args.includes('status')) return ok(' M src/a.ts\0')
-    if (args.includes('-- src/a.ts')) return ok("diff --git a/src/a.ts b/src/a.ts\n@@ -1,2 +1,2 @@\n import { load } from './lib'\n-export const item = 1\n+export const item = load(id)\n")
+    if (args.includes('-- src/a.ts')) return ok(`diff --git a/src/a.ts b/src/a.ts\n@@ -1,2 +1,2 @@\n import { load } from './lib'\n-export const item = 1\n${changed}\n`)
     return ok('', 1)
   })
   await $.session.start({ cwd: ROOT, surface: 'desktop', isInteractive: true })
@@ -1495,6 +1503,13 @@ test("TypeScript files are answered by the repo's own compiler: chips, types, us
   await ui.press({ key: 'use:item' })
   expect(await ui.find({ type: 'Text', text: '2 usages of item' })).toBeDefined()
   expect((await ui.find({ key: 'ch:1' }))?.text).toBe('b.ts:9  show(item)  src')
+
+  // Claude edits the file: its colours are asked for again, not the old version's laid on the new text.
+  const before = asked.filter(op => op === 'classify').length
+  changed = '+export const item = load(id) // cached'
+  await $.tool.call({ tool: 'Edit', file_path: `${ROOT}/src/a.ts`, old_string: 'load(id)', new_string: 'load(id) // cached' })
+  for (let i = 0; i < 5 && asked.filter(op => op === 'classify').length === before; i++) await ui.find({ key: 'files' })
+  expect(asked.filter(op => op === 'classify').length).toBeGreaterThan(before)
   await ui.unmount()
 
   // On the desktop the words are the only way in: no line-wide Go to, a word opens its own menu.
@@ -1940,5 +1955,40 @@ test('Go to definition follows the clicked word: on `region = var.region` the se
   await ui.press({ key: 'def:region' })
   expect(await ui.find({ type: 'Text', text: /^to main\.tf · found by Terraform$/ })).toBeDefined()
   expect(await ui.find({ type: 'Box', text: /variable "region"/ })).toBeDefined()
+  await ui.unmount()
+})
+
+test('pane helpers: the session note, view fingerprints, prose files', () => {
+  expect(sessionNote(1)).toBe('1 repo changed in this session.')
+  expect(sessionNote(2, true)).toBe("2 repos changed in this session. Also showing this session's repo.")
+  const a = viewSig({ kind: 'hunks', hunks: ['@@ -1 +1 @@\n-a\n+b'] })
+  expect(viewSig({ kind: 'hunks', hunks: ['@@ -1 +1 @@\n-a\n+b'] })).toBe(a)
+  expect(viewSig({ kind: 'hunks', hunks: ['@@ -1 +1 @@\n-a\n+c'] })).not.toBe(a)
+  expect(viewSig({ kind: 'empty' })).toBe(viewSig({ kind: 'text', text: '' }))
+  for (const f of ['README.md', 'docs/guide.markdown', 'notes.txt', 'a/b.rst', 'LICENSE', 'pkg/CHANGELOG', 'x.adoc']) expect(isProse(f)).toBe(true)
+  for (const f of ['src/a.ts', 'main.tf', 'ci.yml', 'Makefile', 'md.ts', 'licenses.go']) expect(isProse(f)).toBe(false)
+})
+
+test('a Markdown file is drawn as text: one run per line, no clickable words', async ($, on) => {
+  on('command.register', () => ({ value: { command: 'changes' } }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('session.cwd', () => ({ value: ROOT }))
+  on('fs.list', () => ({ value: [] }))
+  on('fs.exists', () => ({ value: false }))
+  on('process.run', (_, e) => {
+    const args = e.argv.slice(2).join(' ')
+    const ok = (stdout: string, exitCode = 0) => ({ value: { exitCode, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } })
+    if (args === 'rev-parse --show-toplevel') return ok(`${ROOT}\n`)
+    if (args.startsWith('status')) return ok(' M README.md\0')
+    if (args === 'branch --show-current') return ok('main\n')
+    if (args.includes('-- README.md')) return ok('diff --git a/README.md b/README.md\n@@ -1 +1 @@\n-old words\n+totals the cart for the checkout page\n')
+    return ok('', 1)
+  })
+  await $.session.start({ cwd: ROOT, surface: 'desktop', isInteractive: true })
+  await $.command.run({ command: 'changes', args: '' } as CommandRunInput)
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect(await ui.find({ type: 'Text', text: 'totals the cart for the checkout page' })).toBeDefined()
+  expect((await ui.findAll({ type: 'Button' })).some(b => b.key?.startsWith('w:new:1:'))).toBe(false)
   await ui.unmount()
 })

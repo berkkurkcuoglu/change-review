@@ -187,6 +187,14 @@ async function fileDiff($: Engine, cwd: string, current: DiffMode, change: FileC
 
 const rootOfDir = new Map<string, string>()
 
+const NOT_EDITED = "Claude hasn't edited a repo in this session yet; showing this session's repo."
+
+/** The pane's note for the repos Claude changed; `withOwn` when the session's own repo is listed though Claude left it alone. */
+export function sessionNote(count: number, withOwn = false) {
+  const changed = `${count} repo${count === 1 ? '' : 's'} changed in this session.`
+  return withOwn ? `${changed} Also showing this session's repo.` : changed
+}
+
 /** Adds the repo an edited file is in to this session's changed repos, and to the pane while it lists them. */
 async function noteRepo($: Engine, path: string) {
   const dir = path.slice(0, path.lastIndexOf('/')) || '/'
@@ -197,7 +205,13 @@ async function noteRepo($: Engine, path: string) {
   }
   if (!root || (await read($, changedRepos)).includes(root)) return
   await update($, changedRepos, list => (list.includes(root) ? list : [...list, root]))
-  if ((await read($, scope)) === 'session') await update($, listed, list => (list.some(one => one.path === root) ? list : [...list, { name: baseName(root), path: root }]))
+  if ((await read($, scope)) !== 'session') return
+  await update($, listed, list => (list.some(one => one.path === root) ? list : [...list, { name: baseName(root), path: root }]))
+  const shown = await read($, listed)
+  // The note said Claude had edited nothing, or counted fewer repos: it follows the edit.
+  const changed = await read($, changedRepos)
+  const withOwn = shown.some(one => !changed.includes(one.path))
+  await update($, message, now => (now === NOT_EDITED || /^\d+ repos? changed in this session\./.test(now) ? sessionNote(changed.length, withOwn) : now))
 }
 
 // Loads overlap (quick clicks, a refresh after an edit), so only the newest may write.
@@ -219,8 +233,9 @@ async function loadDiff($: Engine, keepPlace: boolean) {
   const peeked = await read($, peek)
   if (!change && peeked.file && peeked.repo === at.repo && peeked.file === at.file) {
     const text = await readText($, join(at.repo, at.file))
-    if (ticket === diffTicket) await update($, diff, () => (text === null ? { kind: 'text', text: 'Could not read the file.' } : { kind: 'hunks', hunks: asContext(text) }) as DiffView)
-    void loadColors($, at)
+    const shown: DiffView = text === null ? { kind: 'text', text: 'Could not read the file.' } : { kind: 'hunks', hunks: asContext(text) }
+    if (ticket === diffTicket) await update($, diff, () => shown)
+    void loadColors($, at, shown)
     return
   }
   if (!change) {
@@ -231,12 +246,21 @@ async function loadDiff($: Engine, keepPlace: boolean) {
   if (ticket !== diffTicket) return
   await update($, diff, () => view)
   if (!keepPlace && isWhole) await jumpToChange($)
-  void loadColors($, at)
+  void loadColors($, at, view)
 }
 
+/** A short fingerprint of what a view shows, so colours worked out for one version of a file are never laid on another. */
+export function viewSig(view: DiffView) {
+  const text = view.kind === 'hunks' ? view.hunks.join('\n') : view.kind === 'text' ? view.text : ''
+  let h = 5381
+  for (let i = 0; i < text.length; i++) h = ((h << 5) + h + text.charCodeAt(i)) | 0
+  return `${text.length}.${(h >>> 0).toString(36)}`
+}
+const colorKey = (at: Selected, view: DiffView) => `${at.repo}::${at.file}::${viewSig(view)}`
+
 /** Asks the repo's TypeScript for the open file's colours; other files keep the line tokenizer's. */
-async function loadColors($: Engine, at: Selected) {
-  const key = `${at.repo}::${at.file}`
+async function loadColors($: Engine, at: Selected, view: DiffView) {
+  const key = colorKey(at, view)
   if ((await read($, colors)).at === key) return
   const lines = await tsColors($, at.repo, join(at.repo, at.file)).catch(() => null)
   const now = await read($, selected)
@@ -732,6 +756,9 @@ function highlight(line: string, file: string) {
   const kind = infraKind(file)
   return kind ? tokenizeInfra(line, kind) : tokenize(line, /^\s*\*(?!\/)/.test(line)).tokens
 }
+// Prose has no names to go to: a line of it is drawn as one run, not split into clickable words with code colours.
+const PROSE = /\.(md|markdown|mdown|mkd|mdx|txt|text|rst|adoc|asciidoc|org)$|(^|\/)(LICEN[CS]E|COPYING|AUTHORS|NOTICE|CHANGELOG|CHANGES)$/i
+export const isProse = (file: string) => PROSE.test(file)
 const NOT_NAMES = new Set<Token['kind']>(['keyword', 'string', 'comment', 'number', 'annotation', 'docTag'])
 /** Runs split so each name (two letters or more, not a keyword) is its own run with its 1-based column: the clickable words. */
 function wordsOf(tokens: Token[], isInfra = false): (Token & { col: number })[] {
@@ -1123,13 +1150,13 @@ export const register: Register = on => {
     let repos = arg ? [] : (await read($, changedRepos)).map(path => ({ name: baseName(path), path }))
     if (!arg && repos.length) {
       await update($, scope, () => 'session' as const)
-      text = `${repos.length} repo${repos.length === 1 ? '' : 's'} changed in this session.`
+      text = sessionNote(repos.length)
     } else {
       const own = arg ? '' : await topLevel($, cwd)
       if (own) {
         await update($, scope, () => 'session' as const)
         repos = [{ name: baseName(own), path: own }]
-        text = "Claude hasn't edited a repo in this session yet; showing this session's repo."
+        text = NOT_EDITED
       } else {
         // `all`, a folder, or a session outside any repo: every repo there with uncommitted changes.
         const dir = toSlash(!arg || arg === 'all' ? cwd : isAbsolute(arg) ? arg : join(cwd, arg))
@@ -1289,7 +1316,7 @@ export const register: Register = on => {
       read($, threads), read($, findings), read($, isPosting), read($, reviewEvent), read($, scope), read($, listed),
     ])
     const prs = repos.flatMap(r => (r.pr ? [r] : []))
-    const compiled = coloured.at === `${at.repo}::${at.file}` && Object.keys(coloured.lines).length ? coloured.lines : null
+    const compiled = coloured.at === colorKey(at, view) && Object.keys(coloured.lines).length ? coloured.lines : null
     const relativeTo = (path: string) => (path.startsWith(`${at.repo}/`) ? path.slice(at.repo.length + 1) : path)
     const ghHere = gh.filter(t => t.repo === at.repo && t.file === at.file)
     const foundHere = found.filter(f => f.repo === at.repo && f.file === at.file)
@@ -1850,7 +1877,10 @@ export const register: Register = on => {
           <Text mono size="footnote">
             {`${MARK[cell.type]} `}
           </Text>
-          {wordsOf(compiled && cell.type !== 'del' && compiled[String(cell.no)] ? runsOf(cell.text, compiled[String(cell.no)] ?? []) : highlight(cell.text, at.file), !!infraKind(at.file)).map(t => {
+          {(isProse(at.file)
+            ? [{ kind: 'plain' as const, text: cell.text, col: 0 }]
+            : wordsOf(compiled && cell.type !== 'del' && compiled[String(cell.no)] ? runsOf(cell.text, compiled[String(cell.no)] ?? []) : highlight(cell.text, at.file), !!infraKind(at.file))
+          ).map(t => {
             const text = t.text.replace(/\t/g, '  ')
             const run = <Text mono size="footnote" color={t.kind === 'plain' ? undefined : TOKEN_COLOR[t.kind]} italic={isItalic(t.kind)} bold={isBold(t.kind)}>{text}</Text>
             if (!t.col) return run

@@ -10,7 +10,7 @@
       "name": "change-review",
       "source": "./",
       "description": "Review Claude's changes like in your IDE: /changes opens a side-by-side diff pane with line comments you send to Claude, go to definition and usages, reviewed ticks, GitHub pull request reviews, and code review findings on their lines.",
-      "version": "0.5.1",
+      "version": "0.5.2",
       "author": {
         "name": "Berk Kurkcuoglu",
         "url": "https://github.com/berkkurkcuoglu"
