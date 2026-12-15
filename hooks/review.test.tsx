@@ -1,13 +1,22 @@
 import { expect, mock, test } from 'claude-code/testing'
 import type { CommandRunInput } from 'claude-code'
 
-import { prRef } from './register'
+import { asksForReview, prRef } from './register'
+import { lf, looksWindows, socketPath, toSlash } from './host'
+import { readyEndpoint } from './tsclient'
 import { argCount, declKind, enclosingType, findUsages, receiverOf, resolveDefinition, tokenize } from './definition'
 import type { DefIO } from './definition'
 import { infraDeclaredSpan, infraUsages, resolveInfra, tokenizeInfra, yamlFind, yamlPath } from './infra'
 import { climbsOut, clip, definitionPatterns, diffLines, perRepoInTurn, firstChangeIndex, localDeclaration, parseLocation, symbolsIn, fitWindow, formatReview, parseNameStatus, parseStatus, toHunks, toRows, toSplit, toTree } from './diff'
 
 const ROOT = '/r/app'
+/** The token a mocked helper prints in its READY line. */
+const TOKEN = '0123456789abcdef0123456789abcdef'
+/**
+ * An fs event as the mocks match it, on any OS: on Windows the engine hands a hook `C:\r\app\x` for `/r/app/x`,
+ * so backslashes read as `/` and a leading drive letter is dropped.
+ */
+const seen = (e: unknown) => JSON.stringify(e).replace(/\\\\/g, '/').replace(/"[A-Za-z]:\//g, '"/')
 const A_DIFF = [
   'diff --git a/src/a.ts b/src/a.ts',
   '--- a/src/a.ts',
@@ -315,8 +324,8 @@ test('click a line, pick a name, follow it to its definition and come back', asy
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('session.cwd', () => ({ value: ROOT }))
   on('fs.list', () => ({ value: [] }))
-  on('fs.exists', (_, e) => ({ value: hasUserFile && JSON.stringify(e).includes(`${ROOT}/src/user.ts`) }))
-  on('fs.read', (_, e) => ({ value: JSON.stringify(e).includes('user.ts') ? (hasUserFile ? USER_TS : '') : A_TS }))
+  on('fs.exists', (_, e) => ({ value: hasUserFile && seen(e).includes(`${ROOT}/src/user.ts`) }))
+  on('fs.read', (_, e) => ({ value: seen(e).includes('user.ts') ? (hasUserFile ? USER_TS : '') : A_TS }))
   on('process.run', (_, e) => {
     const args = e.argv.slice(2).join(' ')
     const ok = (stdout: string, exitCode = 0) => ({ value: { exitCode, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } })
@@ -418,7 +427,7 @@ test('/changes pr TICKET: checks the PR out, shows GitHub threads and Viewed, po
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('session.cwd', () => ({ value: '/w' }))
   on('fs.list', () => ({ value: [] }))
-  on('fs.exists', (_, e) => ({ value: JSON.stringify(e).includes(`${WT}/src/a.ts`) }))
+  on('fs.exists', (_, e) => ({ value: seen(e).includes(`${WT}/src/a.ts`) }))
   on('process.run', (_, e) => {
     const [cmd = '', ...rest] = e.argv
     const args = rest.filter(a => a !== '--no-pager').join(' ')
@@ -594,6 +603,39 @@ test('long code lines are whole text the surface wraps; Go to opens their chips'
     if (layout === 'split') await term.press({ key: 'layout' })
     await term.unmount()
   }
+})
+
+test('a file whose only change is its line endings is not listed, and diffs ignore CR at line end', async ($, on) => {
+  const argsSeen: string[] = []
+  on('command.register', () => ({ value: { command: 'changes' } }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('session.cwd', () => ({ value: ROOT }))
+  on('fs.list', () => ({ value: [] }))
+  on('fs.exists', () => ({ value: false }))
+  on('process.run', (_, e) => {
+    const args = e.argv.slice(2).join(' ')
+    argsSeen.push(args)
+    const ok = (stdout: string, exitCode = 0) => ({ value: { exitCode, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } })
+    if (args === 'rev-parse --show-toplevel') return ok(`${ROOT}\n`)
+    // crlf.ts, mode.sh and real.ts are modified; git says only real.ts has content changes and mode.sh only a mode change.
+    if (args.startsWith('status')) return ok(' M crlf.ts\0 M mode.sh\0 M real.ts\0?? new.txt\0')
+    if (args === 'diff --ignore-cr-at-eol --numstat -z HEAD') return ok('1\t1\treal.ts\x000\t0\tmode.sh\0')
+    if (args === 'branch --show-current') return ok('main\n')
+    if (args.includes('-- real.ts')) return ok('diff --git a/real.ts b/real.ts\n@@ -1 +1 @@\n-a\n+b\n')
+    return ok('', 1)
+  })
+  await $.session.start({ cwd: ROOT, surface: 'desktop', isInteractive: true })
+  await $.command.run({ command: 'changes', args: '' } as CommandRunInput)
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect(await ui.find({ key: `file:${ROOT}::crlf.ts` })).toBeUndefined()
+  expect(await ui.find({ key: `file:${ROOT}::mode.sh` })).toBeDefined()
+  expect(await ui.find({ key: `file:${ROOT}::real.ts` })).toBeDefined()
+  expect(await ui.find({ key: `file:${ROOT}::new.txt` })).toBeDefined()
+  await ui.press({ key: `file:${ROOT}::real.ts` })
+  expect(argsSeen.filter(a => a.includes('-- real.ts')).every(a => a.includes('--ignore-cr-at-eol'))).toBe(true)
+  expect(argsSeen.some(a => a.includes('-- real.ts'))).toBe(true)
+  await ui.unmount()
 })
 
 function folderGit(argv: readonly string[], cwd: string) {
@@ -856,7 +898,7 @@ test('a review before /changes: findings wait for their repo, and a review that 
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('session.cwd', () => ({ value: cwd }))
   on('fs.list', () => ({ value: [] }))
-  on('fs.exists', (_, e) => ({ value: JSON.stringify(e).includes(`${ROOT}/src/a.ts`) }))
+  on('fs.exists', (_, e) => ({ value: seen(e).includes(`${ROOT}/src/a.ts`) }))
   on('process.run', (_, e) => {
     const outside = JSON.stringify(e).includes('"cwd":"/w') && e.argv.includes('rev-parse')
     return { value: outside ? { exitCode: 128, stdout: '', stderr: 'not a repo', isStdoutTruncated: false, isStderrTruncated: false } : fakeGit(e.argv) }
@@ -946,7 +988,7 @@ test("findings of a PR review open that PR's checkout, not the session's local c
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('session.cwd', () => ({ value: '/w/app' }))
   on('fs.list', () => ({ value: [] }))
-  on('fs.exists', (_, e) => ({ value: JSON.stringify(e).includes(`${WT}/src/a.ts`) }))
+  on('fs.exists', (_, e) => ({ value: seen(e).includes(`${WT}/src/a.ts`) }))
   on('prompt.submit', (_, e) => ({ text: e.text }))
   on('command.run', () => ({}))
   on('tool.call', () => ({ result: {} }))
@@ -1054,7 +1096,7 @@ test('a review of a ticket opens its PRs from your clone beside the session repo
   on('session.cwd', () => ({ value: '/w/ui' }))
   on('prompt.submit', (_, e) => ({ text: e.text }))
   on('fs.list', () => ({ value: [] }))
-  on('fs.exists', (_, e) => ({ value: JSON.stringify(e).includes(`${WT}/src/a.ts`) }))
+  on('fs.exists', (_, e) => ({ value: seen(e).includes(`${WT}/src/a.ts`) }))
   on('command.run', () => ({}))
   on('tool.call', () => ({ result: {} }))
   on('process.run', (_, e) => {
@@ -1283,8 +1325,8 @@ test('an ambiguous name offers its candidates; Show usages lists the uses that r
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('session.cwd', () => ({ value: ROOT }))
   on('fs.list', () => ({ value: [] }))
-  on('fs.exists', (_, e) => ({ value: /src\/(one|two)\/save\.ts|src\/a\.ts/.test(JSON.stringify(e)) }))
-  on('fs.read', (_, e) => ({ value: /save\.ts/.test(JSON.stringify(e)) ? SAVE_A : /b\.ts/.test(JSON.stringify(e)) ? "import { res } from './a'\nuse(res)\n" : A }))
+  on('fs.exists', (_, e) => ({ value: /src\/(one|two)\/save\.ts|src\/a\.ts/.test(seen(e)) }))
+  on('fs.read', (_, e) => ({ value: /save\.ts/.test(seen(e)) ? SAVE_A : /b\.ts/.test(seen(e)) ? "import { res } from './a'\nuse(res)\n" : A }))
   on('process.run', (_, e) => {
     const args = e.argv.slice(2).join(' ')
     const ok = (stdout: string, exitCode = 0) => ({ value: { exitCode, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } })
@@ -1382,11 +1424,11 @@ test("TypeScript files are answered by the repo's own compiler: chips, types, us
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('session.cwd', () => ({ value: ROOT }))
   on('fs.list', () => ({ value: [] }))
-  on('fs.exists', (_, e) => ({ value: /node_modules\/typescript\/package\.json|src\/(lib|types|b)\.ts/.test(JSON.stringify(e)) }))
+  on('fs.exists', (_, e) => ({ value: /node_modules\/typescript\/package\.json|src\/(lib|types|b)\.ts/.test(seen(e)) }))
   on('fs.read', () => ({ value: A }))
   on('process.hookEnv', () => ({ value: { CLAUDE_PLUGIN_ROOT: '/plug' } }))
   on('process.spawn', async function* (_$, _e, _next) {
-    yield { stream: 'stdout', text: 'READY\n' }
+    yield { stream: 'stdout', text: `READY ${TOKEN}\n` }
     return { value: { code: 0, signal: null } }
   })
   const P = (file: string, line: number, col: number, text: string, isDefinition = false) => ({ path: `${ROOT}/${file}`, line, col, text, isDefinition, inLib: false })
@@ -1407,7 +1449,6 @@ test("TypeScript files are answered by the repo's own compiler: chips, types, us
   on('process.run', (_, e) => {
     const args = e.argv.join(' ')
     const ok = (stdout: string, exitCode = 0) => ({ value: { exitCode, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } })
-    if (args.startsWith('mktemp')) return ok('/tmp/cr-ts.abc\n')
     if (args.includes('rev-parse --show-toplevel')) return ok(`${ROOT}\n`)
     if (args.includes('status')) return ok(' M src/a.ts\0')
     if (args.includes('-- src/a.ts')) return ok("diff --git a/src/a.ts b/src/a.ts\n@@ -1,2 +1,2 @@\n import { load } from './lib'\n-export const item = 1\n+export const item = load(id)\n")
@@ -1475,13 +1516,15 @@ test('Java: the review starts jdtls for its checkout at once; the rules answer w
   on('ui.toast', () => ({ value: undefined }))
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('session.cwd', () => ({ value: ROOT }))
-  on('fs.list', () => ({ value: [] }))
-  on('fs.exists', () => ({ value: false }))
+  const LOMBOK = '/home/me/.m2/repository/org/projectlombok/lombok'
+  const entry = (name: string, kind: 'dir' | 'file') => ({ name, kind, size: 0, mtimeMs: 0, isLink: false })
+  on('fs.list', (_, e) => ({ value: seen(e).includes(LOMBOK) ? [entry('1.18.8', 'dir'), entry('1.18.48', 'dir'), entry('maven-metadata-local.xml', 'file')] : [] }))
+  on('fs.exists', (_, e) => ({ value: /lombok-1\.18\.(8|48)\.jar/.test(seen(e)) }))
   on('fs.read', () => ({ value: J }))
-  on('process.hookEnv', () => ({ value: { CLAUDE_PLUGIN_ROOT: '/plug' } }))
+  on('process.hookEnv', () => ({ value: { CLAUDE_PLUGIN_ROOT: '/plug', CLAUDE_PLUGIN_DATA: '/home/me/.claude/plugins/data/change-review' } }))
   on('process.spawn', async function* (_$, e, _next) {
     spawned.push([...e.argv])
-    yield { stream: 'stdout', text: 'READY\n' }
+    yield { stream: 'stdout', text: `READY ${TOKEN}\n` }
     // A helper keeps running for the session.
     await new Promise(() => undefined)
     return { value: { code: 0, signal: null } }
@@ -1497,9 +1540,8 @@ test('Java: the review starts jdtls for its checkout at once; the rules answer w
   on('process.run', (_, e) => {
     const args = e.argv.join(' ')
     const ok = (stdout: string, exitCode = 0) => ({ value: { exitCode, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } })
-    if (args.startsWith('sh -c') && args.includes('jdtls'))
-      return ok('/home/me\n/opt/homebrew/bin/jdtls\n/home/me/.m2/repository/org/projectlombok/lombok/1.18.8/lombok-1.18.8.jar\n/home/me/.m2/repository/org/projectlombok/lombok/1.18.48/lombok-1.18.48.jar\n')
-    if (args.startsWith('mktemp')) return ok('/tmp/cr-java.abc\n')
+    if (args === 'printenv HOME') return ok('/home/me\n')
+    if (args.startsWith('sh -c command -v')) return ok(e.argv.at(-1) === 'jdtls' ? '/opt/homebrew/bin/jdtls\n' : '/usr/local/bin/node\n')
     if (args.includes('rev-parse --show-toplevel') && sharedElsewhere) return ok(`${ROOT}2\n`)
     if (args.includes('rev-parse --show-toplevel')) return ok(`${ROOT}\n`)
     if (args.includes('status')) return ok(' M src/A.java\0')
@@ -1513,10 +1555,11 @@ test('Java: the review starts jdtls for its checkout at once; the rules answer w
   // Opening the review starts jdtls for this checkout alone, with Lombok and its own index folder, before any click.
   for (let i = 0; i < 5 && !spawned.length; i++) await ui.find({ key: 'files' })
   expect(spawned).toHaveLength(1)
-  expect(spawned[0]?.slice(1)).toEqual([
-    '/plug/hooks/jdtnav.cjs', expect.stringMatching(/^\/tmp\/cr-java-[0-9a-f]{8}\.sock$/), ROOT, '/opt/homebrew/bin/jdtls',
-    // The newest Lombok by version, not by text (1.18.48 over 1.18.8); the index folder is named for this checkout alone.
-    '/home/me/.m2/repository/org/projectlombok/lombok/1.18.48/lombok-1.18.48.jar', expect.stringMatching(/^\/home\/me\/Library\/Caches\/change-review\/jdtls\/app-[0-9a-f]{8}$/),
+  // Node by its full path (Windows starts nothing by bare name without a shell).
+  expect(spawned[0]).toEqual([
+    '/usr/local/bin/node', '/plug/hooks/jdtnav.cjs', expect.stringMatching(/^\/tmp\/change-review-java-[0-9a-f]{8}\.sock$/), ROOT, '/opt/homebrew/bin/jdtls',
+    // The newest Lombok by version, not by text (1.18.48 over 1.18.8); the index folder, in the plugin's data folder, is named for this checkout alone.
+    `${LOMBOK}/1.18.48/lombok-1.18.48.jar`, expect.stringMatching(/^\/home\/me\/\.claude\/plugins\/data\/change-review\/jdtls\/app-[0-9a-f]{8}$/),
   ])
 
   // While it indexes, the rules answer (here: nothing found for `find`).
@@ -1544,11 +1587,12 @@ test('Java: a checkout another session already indexes is shared, not started ag
   on('session.cwd', () => ({ value: ROOT }))
   on('fs.list', () => ({ value: [] }))
   on('fs.exists', () => ({ value: false }))
-  on('fs.read', () => ({ value: 'class A {\n    Video v = dao.find(id);\n}\n' }))
+  // Another session's helper for this checkout left its address beside the index folder.
+  on('fs.read', (_, e) => ({ value: seen(e).includes('.endpoint.json') ? JSON.stringify({ socket: '/tmp/change-review-java-shared.sock', token: TOKEN, pid: 1 }) : 'class A {\n    Video v = dao.find(id);\n}\n' }))
   on('process.hookEnv', () => ({ value: { CLAUDE_PLUGIN_ROOT: '/plug' } }))
   on('process.spawn', async function* (_$, e, _next) {
     spawned.push(e.argv.join(' '))
-    yield { stream: 'stdout', text: 'READY\n' }
+    yield { stream: 'stdout', text: `READY ${TOKEN}\n` }
     await new Promise(() => undefined)
     return { value: { code: 0, signal: null } }
   })
@@ -1560,8 +1604,8 @@ test('Java: a checkout another session already indexes is shared, not started ag
   on('process.run', (_, e) => {
     const args = e.argv.join(' ')
     const ok = (stdout: string, exitCode = 0) => ({ value: { exitCode, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } })
-    if (args.startsWith('sh -c') && args.includes('jdtls')) return ok('/home/me\n/opt/homebrew/bin/jdtls\n')
-    if (args.startsWith('mktemp')) return ok('/tmp/cr-java.abc\n')
+    if (args === 'printenv HOME') return ok('/home/me\n')
+    if (args.startsWith('sh -c command -v')) return ok(e.argv.at(-1) === 'jdtls' ? '/opt/homebrew/bin/jdtls\n' : '/usr/local/bin/node\n')
     if (args.includes('rev-parse --show-toplevel')) return ok(`${ROOT}\n`)
     if (args.includes('status')) return ok(' M src/A.java\0')
     if (args.includes('-- src/A.java')) return ok('diff --git a/src/A.java b/src/A.java\n@@ -1,3 +1,3 @@\n class A {\n-    Video v = null;\n+    Video v = dao.find(id);\n }\n')
@@ -1666,8 +1710,8 @@ test('infra in the pane: names in strings are clickable; a declaration offers us
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('session.cwd', () => ({ value: ROOT }))
   on('fs.list', () => ({ value: [] }))
-  on('fs.exists', (_, e) => ({ value: Object.keys(files).some(f => JSON.stringify(e).includes(f)) }))
-  on('fs.read', (_, e) => ({ value: Object.entries(files).find(([f]) => JSON.stringify(e).includes(f))?.[1] ?? '' }))
+  on('fs.exists', (_, e) => ({ value: Object.keys(files).some(f => seen(e).includes(f)) }))
+  on('fs.read', (_, e) => ({ value: Object.entries(files).find(([f]) => seen(e).includes(f))?.[1] ?? '' }))
   on('process.run', (_, e) => {
     const args = e.argv.join(' ')
     const ok = (stdout: string, exitCode = 0) => ({ value: { exitCode, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } })
@@ -1714,7 +1758,7 @@ test('setup: first use opens it with the repos’ stacks ticked; install asks Cl
   on('process.run', (_, e) => {
     const args = e.argv.join(' ')
     const ok = (stdout: string, exitCode = 0) => ({ value: { exitCode, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } })
-    if (args.startsWith('sh -c') && args.includes('command -v node')) return ok(`${hasJdtls ? 'jdtls\n' : ''}node\n`)
+    if (args.startsWith('sh -c command -v')) return e.argv.at(-1) === 'node' ? ok('/usr/local/bin/node\n') : hasJdtls ? ok('/opt/homebrew/bin/jdtls\n') : ok('', 1)
     if (args.includes('rev-parse --show-toplevel')) return ok(`${ROOT}\n`)
     if (args.includes('status')) return ok(' M src/A.java\0')
     if (args.endsWith('ls-files')) return ok('pom.xml\nsrc/A.java\nui/package.json\n.github/workflows/ci.yml\n')
@@ -1760,5 +1804,137 @@ test('setup: first use opens it with the repos’ stacks ticked; install asks Cl
   // Reopening checks the tools again: jdtls, installed meanwhile, now shows as installed.
   expect((await ui.find({ key: 'su:t:java' }))?.text).toBe('☑ Java / Spring  jdtls ✓ installed')
   expect((await ui.find({ key: 'su:t:go' }))?.text).toBe('☐ Go  built in')
+  await ui.unmount()
+})
+
+test('host helpers: one spelling per path, LF text, and where helpers listen', () => {
+  expect(toSlash('C:\\Users\\me\\repo\\')).toBe('C:/Users/me/repo')
+  expect(toSlash('c:/dev/app')).toBe('C:/dev/app')
+  expect(toSlash('C:/')).toBe('C:/')
+  expect(toSlash('/r/app/')).toBe('/r/app')
+  expect(toSlash('/')).toBe('/')
+  expect(lf('a\r\nb\rc\n')).toBe('a\nb\nc\n')
+  expect(looksWindows('C:\\x')).toBe(true)
+  expect(looksWindows('\\\\server\\share')).toBe(true)
+  expect(looksWindows('/home/me')).toBe(false)
+  const win = { isWindows: true, root: '', data: '', home: '' }
+  const unix = { ...win, isWindows: false }
+  // Windows: a port on 127.0.0.1, as the engine's fetch reaches no named pipe.
+  expect(socketPath(win, 'java', 'abcd1234', true)).toBe('tcp')
+  expect(socketPath(unix, 'java', 'abcd1234', true)).toBe('/tmp/change-review-java-abcd1234.sock')
+  // A session's own helper gets a name no other session shares.
+  expect(socketPath(unix, 'ts', 'abcd1234', false)).toMatch(/^\/tmp\/change-review-ts-abcd1234-[0-9a-z]+\.sock$/)
+  expect(socketPath(unix, 'ts', 'abcd1234', false)).not.toBe(socketPath(unix, 'ts', 'abcd1234', false))
+  // The address a helper prints: token, and its port on 127.0.0.1.
+  expect(readyEndpoint(`READY ${TOKEN} 51234\r\n`, 'tcp')).toEqual({ port: 51234, token: TOKEN })
+  expect(readyEndpoint(`READY ${TOKEN}\n`, '/tmp/x.sock')).toEqual({ socketPath: '/tmp/x.sock', token: TOKEN })
+  // A bare READY (an older helper) gives no address.
+  expect(readyEndpoint('READY\n', '/tmp/x.sock')).toBeNull()
+})
+
+test('Windows: node and jdtls come from `where`, home from %USERPROFILE%, the helper listens on a named pipe, CRLF diffs read clean', async ($, on) => {
+  const WIN = 'C:/r/app'
+  const spawned: string[][] = []
+  mock.clock(on)
+  on('command.register', () => ({ value: { command: 'changes' } }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('ui.toast', () => ({ value: undefined }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('session.cwd', () => ({ value: 'C:\\r\\app' }))
+  const LOMBOK = 'C:/Users/me/.m2/repository/org/projectlombok/lombok'
+  on('fs.list', (_, e) => ({ value: seen(e).includes('/Users/me/.m2/repository/org/projectlombok/lombok') ? [{ name: '1.18.30', kind: 'dir', size: 0, mtimeMs: 0, isLink: false }] : [] }))
+  on('fs.exists', (_, e) => ({ value: seen(e).includes('lombok-1.18.30.jar') }))
+  on('fs.read', () => ({ value: 'class A {\r\n    Video v = dao.find(id);\r\n}\r\n' }))
+  on('process.hookEnv', () => ({ value: { CLAUDE_PLUGIN_ROOT: 'C:\\Users\\me\\.claude\\plugins\\cache\\change-review', CLAUDE_PLUGIN_DATA: 'C:\\Users\\me\\.claude\\plugins\\data\\change-review' } }))
+  on('process.spawn', async function* (_$, e, _next) {
+    spawned.push([...e.argv])
+    yield { stream: 'stdout', text: `READY ${TOKEN} 51234\r\n` }
+    await new Promise(() => undefined)
+    return { value: { code: 0, signal: null } }
+  })
+  const fetched: { url: string; token: string; socketPath?: string }[] = []
+  on('http.fetch', (_, e) => {
+    const init = (e as { init?: { headers?: Record<string, string>; socketPath?: string } }).init ?? {}
+    fetched.push({ url: String((e as { url?: unknown }).url), token: init.headers?.['x-change-review-token'] ?? '', ...(init.socketPath ? { socketPath: init.socketPath } : {}) })
+    return { value: { status: 200, ok: true, headers: {}, text: '{"indexing":true}' } }
+  })
+  const ran: string[] = []
+  on('process.run', (_, e) => {
+    const args = e.argv.join(' ')
+    ran.push(args)
+    const ok = (stdout: string, exitCode = 0) => ({ value: { exitCode, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } })
+    if (args === 'where node') return ok('C:\\Program Files\\nodejs\\node.cmd\r\nC:\\Program Files\\nodejs\\node.exe\r\n')
+    if (args === 'where jdtls') return ok('C:\\tools\\jdtls\\bin\\jdtls.bat\r\n')
+    if (args === 'cmd /d /s /c echo %USERPROFILE%') return ok('C:\\Users\\me\r\n')
+    if (args.includes('rev-parse --show-toplevel')) return ok(`${WIN}\r\n`)
+    if (args.includes('status')) return ok(' M src/A.java\0')
+    if (args.includes('-- src/A.java')) return ok('diff --git a/src/A.java b/src/A.java\r\n@@ -1,3 +1,3 @@\r\n class A {\r\n-    Video v = null;\r\n+    Video v = dao.find(id);\r\n }\r\n')
+    return ok('', 1)
+  })
+  await $.session.start({ cwd: 'C:\\r\\app', surface: 'desktop', isInteractive: true })
+  await $.command.run({ command: 'changes', args: '' } as CommandRunInput)
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  for (let i = 0; i < 5 && !spawned.length; i++) await ui.find({ key: 'files' })
+
+  expect(spawned).toHaveLength(1)
+  expect(spawned[0]).toEqual([
+    // The .exe over the .cmd shim, with forward slashes; no Unix shell, mktemp or printenv is asked.
+    'C:/Program Files/nodejs/node.exe', 'C:/Users/me/.claude/plugins/cache/change-review/hooks/jdtnav.cjs',
+    'tcp', WIN, 'C:/tools/jdtls/bin/jdtls.bat',
+    `${LOMBOK}/1.18.30/lombok-1.18.30.jar`, expect.stringMatching(/^C:\/Users\/me\/\.claude\/plugins\/data\/change-review\/jdtls\/app-[0-9a-f]{8}$/),
+  ])
+  expect(ran.some(a => /^(sh|mktemp|printenv) /.test(a))).toBe(false)
+  // Questions go to the port the helper printed, with its token, over TCP.
+  await ui.press({ key: 'w:new:2:19' })
+  expect(fetched.length).toBeGreaterThan(0)
+  expect(fetched.every(f => f.url === 'http://127.0.0.1:51234/' && f.token === TOKEN && !f.socketPath)).toBe(true)
+  // The CRLF diff reads as plain lines: no stray carriage return in what the pane shows.
+  expect(await ui.find({ type: 'Box', text: /Video v = dao\.find\(id\);$/ })).toBeDefined()
+  expect((await ui.findAll({ type: 'Text' })).some(t => String(t.text ?? '').includes('\r'))).toBe(false)
+  await ui.unmount()
+})
+
+test("asksForReview: a review prompt or command counts; this mod's own name and words like preview do not", () => {
+  for (const yes of ['review my changes', 'Review PR #5', 'code-review', 'mattpocock-skills:code-review', '/review', 'please do a security review', 'reviewing the diff'])
+    expect(asksForReview(yes)).toBe(true)
+  for (const no of ['Live-test the change-review mod', 'open the change_review pane', 'call show_review_findings', 'preview the page', 'fix the build'])
+    expect(asksForReview(no)).toBe(false)
+  // The mod's name beside a real ask still counts.
+  expect(asksForReview('use change-review to review PR #5')).toBe(true)
+})
+
+test('Go to definition follows the clicked word: on `region = var.region` the second region, not the key', async ($, on) => {
+  const files: Record<string, string> = {
+    'infra/variables.tf': 'variable "region" {\n  default = "eu-central-1"\n}\n',
+    'infra/main.tf': 'provider "aws" {\n  region = var.region\n}\n',
+  }
+  on('command.register', () => ({ value: { command: 'changes' } }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('ui.toast', () => ({ value: undefined }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('session.cwd', () => ({ value: ROOT }))
+  on('fs.list', () => ({ value: [] }))
+  on('fs.exists', (_, e) => ({ value: Object.keys(files).some(f => seen(e).includes(f)) }))
+  on('fs.read', (_, e) => ({ value: Object.entries(files).find(([f]) => seen(e).includes(f))?.[1] ?? '' }))
+  on('process.run', (_, e) => {
+    const args = e.argv.join(' ')
+    const ok = (stdout: string, exitCode = 0) => ({ value: { exitCode, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } })
+    if (args.includes('rev-parse --show-toplevel')) return ok(`${ROOT}\n`)
+    if (args.includes('status')) return ok(' M infra/main.tf\0')
+    if (args.endsWith('ls-files')) return ok(`${Object.keys(files).join('\n')}\n`)
+    if (args.includes('-- infra/main.tf')) return ok('diff --git a/infra/main.tf b/infra/main.tf\n@@ -1,3 +1,3 @@\n provider "aws" {\n-  region = "eu-central-1"\n+  region = var.region\n }\n')
+    return ok('', 1)
+  })
+  await $.session.start({ cwd: ROOT, surface: 'desktop', isInteractive: true })
+  await $.command.run({ command: 'changes', args: '' } as CommandRunInput)
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await ui.press({ key: 'file:' + ROOT + '::infra/main.tf' })
+  // Column 16 is the `region` after `var.`; column 3, the attribute key, has the same name and no definition.
+  expect((await ui.find({ key: 'w:new:2:16' }))?.text).toBe('region')
+  await ui.press({ key: 'w:new:2:16' })
+  expect((await ui.find({ key: 'def:region' }))?.text).toBe('Go to definition')
+  await ui.press({ key: 'def:region' })
+  expect(await ui.find({ type: 'Text', text: /^to main\.tf · found by Terraform$/ })).toBeDefined()
+  expect(await ui.find({ type: 'Box', text: /variable "region"/ })).toBeDefined()
   await ui.unmount()
 })

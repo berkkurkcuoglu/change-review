@@ -9,6 +9,7 @@ import type { Token } from './definition'
 import { tsColors, tsPlaces, warmJava } from './tsclient'
 import { infraDeclaredSpan, infraKind, tokenizeInfra } from './infra'
 import { checkTools, detectStacks, installAsk, NO_SETUP, STACKS } from './setup'
+import { lf, toSlash } from './host'
 import type { SetupState, StackId, Tool, Tools } from './setup'
 import type { TsPlace } from './tsclient'
 import type { DefIO } from './definition'
@@ -74,18 +75,23 @@ const colors = atom({ plugin: 'change-review', key: 'colors' } as const, { at: '
 const chooser = atom({ plugin: 'change-review', key: 'chooser' } as const, NO_CHOOSER, { shape: 'chooser-1' })
 
 const EDIT_TOOLS = new Set(['Edit', 'MultiEdit', 'Write', 'NotebookEdit'])
-const diffArgs = (isWhole: boolean) => ['diff', '--no-color', '--no-ext-diff', isWhole ? '-U1000000' : '-U3']
+// A line whose only change is its line end (CRLF against LF) is no change here.
+const diffArgs = (isWhole: boolean) => ['diff', '--no-color', '--no-ext-diff', '--ignore-cr-at-eol', isWhole ? '-U1000000' : '-U3']
 
 // --- paths and git ---------------------------------------------------------
 
-const toSlash = (p: string) => p.replace(/\\/g, '/').replace(/\/+$/, '') || '/'
-const join = (a: string, b: string) => `${toSlash(a)}/${b.replace(/^\/+/, '')}`
+const join = (a: string, b: string) => `${toSlash(a).replace(/\/$/, '')}/${b.replace(/^\/+/, '')}`
 const baseName = (p: string) => toSlash(p).split('/').pop() || p
 const isAbsolute = (p: string) => p.startsWith('/') || /^[A-Za-z]:[\\/]/.test(p)
 
-function git($: Engine, cwd: string, args: string[]) {
-  return $.process.run(['git', '--no-pager', ...args], { cwd, timeoutMs: 20000 })
+/** Git, its output with Windows line ends read as `\n` (a file committed with CRLF shows `\r` in its diff). */
+async function git($: Engine, cwd: string, args: string[]) {
+  const r = await $.process.run(['git', '--no-pager', ...args], { cwd, timeoutMs: 20000 })
+  return { ...r, stdout: lf(r.stdout), stderr: lf(r.stderr) }
 }
+
+/** A file's text with Windows line ends read as `\n`; null when it can't be read. */
+const readText = ($: Engine, path: string) => $.fs.read(path).then(lf, () => null)
 
 async function topLevel($: Engine, dir: string) {
   const r = await git($, dir, ['rev-parse', '--show-toplevel']).catch(() => null)
@@ -127,19 +133,32 @@ async function findBase($: Engine, cwd: string, pr?: PrInfo) {
   return null
 }
 
+/**
+ * Drops modified files whose only change is their line ends (a CRLF editor on an LF repo, or back). `--numstat` with
+ * `--ignore-cr-at-eol` leaves such a file out, while a mode-only or binary change stays in. When git can't say, all stay.
+ */
+async function withoutLineEndOnly($: Engine, cwd: string, files: FileChange[], range: string[]) {
+  if (!files.some(f => f.status === 'M')) return files
+  const r = await git($, cwd, ['diff', '--ignore-cr-at-eol', '--numstat', '-z', ...range]).catch(() => null)
+  if (!r || r.exitCode !== 0) return files
+  const changed = new Set(r.stdout.split('\0').map(entry => /^(?:\d+|-)\t(?:\d+|-)\t(.+)$/.exec(entry)?.[1]).filter((p): p is string => !!p))
+  return files.filter(f => f.status !== 'M' || changed.has(f.path))
+}
+
 async function listRepo($: Engine, one: Repo, current: DiffMode): Promise<RepoGroup> {
   const group = (files: FileChange[], label: string, error = ''): RepoGroup => ({ ...one, files, label, error })
   try {
     if (current === 'head' && !one.pr) {
       const [r, branch] = await Promise.all([git($, one.path, ['status', '--porcelain=v1', '-uall', '-z']), git($, one.path, ['branch', '--show-current'])])
       if (r.exitCode !== 0) return group([], '', r.stderr.trim() || 'git status failed')
-      return group(parseStatus(r.stdout), branch.stdout.trim() || 'detached HEAD')
+      return group(await withoutLineEndOnly($, one.path, parseStatus(r.stdout), ['HEAD']), branch.stdout.trim() || 'detached HEAD')
     }
     const base = await findBase($, one.path, one.pr)
     if (!base) return group([], '', one.pr ? `The base commit of #${one.pr.number} is missing; press Refresh.` : 'No base branch (tried origin/HEAD, origin/main, origin/master, main, master).')
     const r = await git($, one.path, ['diff', '--name-status', '-z', '-M', base.sha, 'HEAD'])
     if (r.exitCode !== 0) return group([], '', r.stderr.trim() || 'git diff failed')
-    return group(parseNameStatus(r.stdout), one.pr ? one.pr.title : `since ${base.ref} ${base.sha.slice(0, 7)}`)
+    const files = await withoutLineEndOnly($, one.path, parseNameStatus(r.stdout), [base.sha, 'HEAD'])
+    return group(files, one.pr ? one.pr.title : `since ${base.ref} ${base.sha.slice(0, 7)}`)
   } catch (err) {
     return group([], '', String(err))
   }
@@ -161,7 +180,7 @@ async function fileDiff($: Engine, cwd: string, current: DiffMode, change: FileC
   }
   const hunks = toHunks(out)
   if (hunks.length) return { kind: 'hunks', hunks }
-  return { kind: 'text', text: /^Binary files/m.test(out) ? 'Binary file.' : 'No textual changes (only the file mode or name changed).' }
+  return { kind: 'text', text: /^Binary files/m.test(out) ? 'Binary file.' : 'No textual changes (only the line endings, file mode or name changed).' }
 }
 
 // --- actions ---------------------------------------------------------------
@@ -199,7 +218,7 @@ async function loadDiff($: Engine, keepPlace: boolean) {
   }
   const peeked = await read($, peek)
   if (!change && peeked.file && peeked.repo === at.repo && peeked.file === at.file) {
-    const text = await $.fs.read(join(at.repo, at.file)).catch(() => null)
+    const text = await readText($, join(at.repo, at.file))
     if (ticket === diffTicket) await update($, diff, () => (text === null ? { kind: 'text', text: 'Could not read the file.' } : { kind: 'hunks', hunks: asContext(text) }) as DiffView)
     void loadColors($, at)
     return
@@ -221,7 +240,8 @@ async function loadColors($: Engine, at: Selected) {
   if ((await read($, colors)).at === key) return
   const lines = await tsColors($, at.repo, join(at.repo, at.file)).catch(() => null)
   const now = await read($, selected)
-  if (now.repo === at.repo && now.file === at.file) await update($, colors, () => ({ at: key, lines: lines ?? {} }))
+  // No answer (the helper still starting, or unreachable) is not kept under the file: the next look asks again.
+  if (now.repo === at.repo && now.file === at.file) await update($, colors, () => ({ at: lines ? key : '', lines: lines ?? {} }))
 }
 
 /** Rows of the open diff as the code area lays them out. */
@@ -301,7 +321,7 @@ async function pickLine($: Engine, side: Side, line: number, word?: { name: stri
   const [view, at]: [DiffView, Selected] = await Promise.all([read($, diff), read($, selected)])
   const row = view.kind === 'hunks' ? toRows(view.hunks).find(r => r.kind === 'line' && r.side === side && r.cell.no === line) : undefined
   if (row?.kind !== 'line') return update($, pick, () => NO_PICK)
-  const from: Pick = { side, line, text: row.cell.text, isResolving: true, found: [], declared: [], word: word?.name ?? '' }
+  const from: Pick = { side, line, text: row.cell.text, isResolving: true, found: [], declared: [], word: word?.name ?? '', ...(word ? { wordCol: word.col } : {}) }
   await update($, pick, () => from)
   await update($, chooser, () => NO_CHOOSER)
   const here = join(at.repo, at.file)
@@ -316,7 +336,7 @@ async function pickLine($: Engine, side: Side, line: number, word?: { name: stri
     (infraKind(at.file)
       ? names.filter(s => span && s.col >= span[0] && s.col <= span[1]).map(s => s.name)
       : names.filter(s => declaredHere(lang, from.text, s.name, s.col)).map(s => s.name))
-  const looked = fromTs ? fromTs.found : await Promise.all(names.filter(s => !declared.includes(s.name)).map(s => findDefinition($, s.name, at, from, cache).catch(() => null)))
+  const looked = fromTs ? fromTs.found : await Promise.all(names.filter(s => !declared.includes(s.name)).map(s => findDefinition($, s.name, at, from, cache, s.col).catch(() => null)))
   const found = looked.filter((d): d is Definition => !!d && !(d.path === here && d.line === line))
   if (ticket === pickTicket) await update($, pick, now => (now.line === line && now.side === side ? { ...now, isResolving: false, found, declared } : now))
 }
@@ -356,7 +376,7 @@ async function fromTypeScript($: Engine, at: Selected, line: number, names: { na
 /** File access for the definition lookup, through the engine. */
 function defIO($: Engine): DefIO {
   return {
-    read: path => $.fs.read(path).catch(() => ''),
+    read: async path => (await readText($, path)) ?? '',
     exists: path => $.fs.exists(path).catch(() => false),
     grepWord: async (repo, name) => {
       const r = await git($, repo, ['grep', '-n', '-I', '-w', '-F', '-e', name, '--', '.']).catch(() => null)
@@ -370,15 +390,25 @@ function defIO($: Engine): DefIO {
 }
 
 /** Where `name` on a line is defined: the language server's answer when one is installed, else imports, the receiver's type and ranked declarations. */
-async function findDefinition($: Engine, name: string, at: Selected, from: Pick, cache = new Map<string, unknown>()): Promise<Definition | null> {
-  const col = from.text.search(new RegExp(`(?<![\\w$])${name.replace(/\$/g, '\\$')}(?![\\w$])`)) + 1
+/**
+ * Where `name` sits on the picked line: the clicked column when that word was clicked, else its first whole-word
+ * match. On `region = var.region` the two differ, and only the clicked one has a definition.
+ */
+function columnOf(from: Pick, name: string, given?: number) {
+  if (given) return given
+  if (from.word === name && from.wordCol) return from.wordCol
+  return from.text.search(new RegExp(`(?<![\\w$])${name.replace(/\$/g, '\\$')}(?![\\w$])`)) + 1
+}
+
+async function findDefinition($: Engine, name: string, at: Selected, from: Pick, cache = new Map<string, unknown>(), clicked?: number): Promise<Definition | null> {
+  const col = columnOf(from, name, clicked)
   const res = await resolveDefinition(defIO($), at.repo, at.file, from.line, from.text, name, Math.max(1, col), cache).catch(() => null)
   const first = res?.found[0]
   if (!res || !first) return null
   // A variable, field or parameter also leads to its type's class, as an IDE's "go to type declaration".
   let typeDef: Definition['typeDef']
   if (res.found.length === 1 && !/^[A-Z]/.test(name)) {
-    const declLine = ((await $.fs.read(first.path).catch(() => '')).split('\n')[first.line - 1] ?? '')
+    const declLine = ((await readText($, first.path)) ?? '').split('\n')[first.line - 1] ?? ''
     const typeName = declaredType(langOf(first.path), declLine, name)
     const t = typeName ? await resolveType(defIO($), at.repo, at.file, typeName, cache).catch(() => null) : null
     if (t) typeDef = { ...t, path: toSlash(t.path), typeName }
@@ -390,7 +420,7 @@ async function findDefinition($: Engine, name: string, at: Selected, from: Pick,
 async function showUsages($: Engine, name: string) {
   const [from, at]: [Pick, Selected] = await Promise.all([read($, pick), read($, selected)])
   await update($, looking, () => name)
-  const col = from.text.search(new RegExp(`(?<![\\w$])${name.replace(/\$/g, '\\$')}(?![\\w$])`)) + 1
+  const col = columnOf(from, name)
   let items: Place[] = []
   const ts = from.side === 'new' && col > 0 ? await tsPlaces($, at.repo, 'refs', join(at.repo, at.file), from.line, [col]).catch(() => null) : null
   if (ts?.[0]) items = ts[0].filter(p => !p.isDefinition && !p.inLib).map(toPlace)
@@ -748,6 +778,15 @@ async function askForFindings($: Engine) {
   await update($, reviewUnshown, () => false)
   // From a timer: a prompt sent inside the command.run hook would wait on the turn that hook holds.
   $.clock.after(100, () => $.prompt.submit({ text: FINDINGS_ASK }).catch((err: unknown) => $.ui.toast(`Could not ask Claude for the review findings: ${String(err)}`)))
+}
+
+/**
+ * Whether a prompt, command or skill name asks for a review: "review" not inside a longer word (review, reviews,
+ * code-review, /review), leaving out this mod's own names (`change-review`, `show_review_findings`) and words that
+ * only hold the letters, as "preview" does.
+ */
+export function asksForReview(text: string) {
+  return /(?<![a-z])review/i.test(text.replace(/change[-_]review|show_review_findings/gi, ' '))
 }
 
 /** The pull request (or ticket) a review prompt or command names, in a form resolvePrs takes; '' when none. A bare number counts only in command args. */
@@ -1111,7 +1150,7 @@ export const register: Register = on => {
   // typed /skill, so a review prompt only arms the rule and it rides on the turn's first answered tool call.
   let isReviewTurn = false
   on('command.run', async ($, e, next) => {
-    if (/review/i.test(e.command)) {
+    if (asksForReview(e.command)) {
       isReviewTurn = true
       await update($, reviewPr, () => prRef(e.args ?? '', true))
     }
@@ -1121,7 +1160,7 @@ export const register: Register = on => {
   on('prompt.submit', async ($, e, next) => {
     // A plugin's prompt, such as this plugin's own ask for findings, is not a new review.
     if (!e.isMeta && !e.command && e.origin?.kind !== 'plugin') {
-      isReviewTurn = /review/i.test(e.text)
+      isReviewTurn = asksForReview(e.text)
       if (isReviewTurn) await update($, reviewPr, () => prRef(e.text))
     }
     return next(e)
@@ -1151,7 +1190,7 @@ export const register: Register = on => {
       }
     }
     if ((EDIT_TOOLS.has(tool) || tool === 'Bash') && (await read($, listed)).length) void refresh($).catch(() => undefined)
-    const isReviewSkill = tool === 'Skill' && /review/i.test(String((e as { skill?: unknown }).skill))
+    const isReviewSkill = tool === 'Skill' && asksForReview(String((e as { skill?: unknown }).skill))
     if (result.deny !== undefined || result.isError === true || !(isReviewTurn || isReviewSkill)) return result
     isReviewTurn = false
     // The review already reported through a findings tool: addFindings has run, nothing to ask for later.

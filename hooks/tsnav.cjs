@@ -1,17 +1,27 @@
-// The repo's own TypeScript language service (what VS Code uses), answering over a Unix socket.
-// Usage: node tsnav.cjs <socket> <repo> <dir to load typescript from>
+// The repo's own TypeScript language service (what VS Code uses), answering over a Unix socket, or on Windows over
+// 127.0.0.1 (the engine's fetch reaches no named pipe). Every request carries the token it prints: READY <token> [port].
+// Usage: node tsnav.cjs <socket path, or tcp> <repo> <dir to load typescript from>
 // POST {op: 'def' | 'type' | 'refs', file, line, cols: number[]} or {op: 'classify', file}; paths absolute, line/col 1-based.
 'use strict'
 const fs = require('fs')
 const path = require('path')
 const http = require('http')
+const crypto = require('crypto')
 
-const [socket, repo, tsFrom] = process.argv.slice(2)
+// TypeScript names files with forward slashes on every OS; the mod's questions are spelled the same way.
+const toSlash = f => String(f || '').replace(/\\/g, '/')
+const [socket, rawRepo, tsFrom] = process.argv.slice(2)
+const repo = toSlash(rawRepo)
 let ts
 try {
   ts = require(require.resolve('typescript', { paths: [tsFrom || repo, repo] }))
 } catch {
   console.log('NO_TYPESCRIPT')
+  process.exit(2)
+}
+// TypeScript 7 (the native compiler) no longer ships this JavaScript language-service API: the rules answer instead.
+if (typeof ts.createLanguageService !== 'function' || typeof ts.parseJsonConfigFileContent !== 'function') {
+  console.log(`NO_TYPESCRIPT ${ts.version || 'unknown'} has no language-service API`)
   process.exit(2)
 }
 
@@ -113,6 +123,7 @@ function classify(file) {
 }
 
 function answer(q) {
+  q = { ...q, file: toSlash(q.file) }
   const sf = sourceOf(q.file)
   if (!sf) return { error: 'not in the TypeScript program' }
   if (q.op === 'classify') return { lines: classify(q.file) }
@@ -128,10 +139,19 @@ function answer(q) {
   return { results }
 }
 
-try {
-  fs.unlinkSync(socket)
-} catch {}
+const token = crypto.randomBytes(16).toString('hex')
+const isTcp = socket === 'tcp'
+if (!isTcp) {
+  try {
+    fs.unlinkSync(socket)
+  } catch {}
+}
 const server = http.createServer((req, res) => {
+  // Only the mod that started this helper knows the token: other local programs get nothing.
+  if (req.headers['x-change-review-token'] !== token) {
+    res.statusCode = 403
+    return res.end()
+  }
   let body = ''
   req.on('data', d => (body += d))
   req.on('end', () => {
@@ -145,14 +165,25 @@ const server = http.createServer((req, res) => {
     res.end(JSON.stringify(out))
   })
 })
-server.listen(socket, () => {
+const onListening = () => {
   // Warm the program so the first question is fast.
   ls.getProgram()
-  console.log('READY')
-})
-// The mod ends the spawn when it unloads; if the parent dies without that, the helper is re-parented and leaves.
+  console.log(isTcp ? `READY ${token} ${server.address().port}` : `READY ${token}`)
+}
+if (isTcp) server.listen(0, '127.0.0.1', onListening)
+else server.listen(socket, onListening)
+// The mod ends the spawn when it unloads; if the parent dies without that, the helper leaves too.
+// Unix re-parents an orphan (ppid changes); Windows does not, so the parent is also checked for being alive.
 const parent = process.ppid
+const isAlive = pid => {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch (err) {
+    return err.code === 'EPERM'
+  }
+}
 setInterval(() => {
-  if (process.ppid !== parent) process.exit(0)
+  if (process.ppid !== parent || !isAlive(parent)) process.exit(0)
 }, 5000).unref()
 server.on('close', () => process.exit(0))

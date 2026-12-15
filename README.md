@@ -2,7 +2,7 @@
 
 An IntelliJ-style code review pane for Claude Code. `/changes` opens a pane beside the chat with a folder tree of changed files and their diff, unified or side by side. You comment on lines and send the comments to Claude, or post them to GitHub as a pull request review.
 
-Claude Code only (it is a mod: hooks and a pane, no skills). Best in the desktop app; the terminal works too.
+Claude Code only (it is a mod: hooks and a pane, no skills). Best in the desktop app; the terminal works too. Runs on macOS, Linux and Windows.
 
 ## Install
 
@@ -31,7 +31,7 @@ A ticket key, Jira link or PR link also works without `pr`.
 - **Diff**: Changes or Whole file, Side by side or Unified; long lines wrap. Files Claude edited this session are marked ●.
 - **Comments**: click a line number to comment. **Send to Claude** sends them all as one prompt.
 - **Reviewed ticks**: tick files as reviewed; ticking the open file jumps to the next unticked one. Claude editing a file again unticks it.
-- **Go to definition and usages**: click a name in the code for its menu: where it is used, **Go to definition** (and **Go to type** for a variable); where it is declared, **Show usages** (one usage opens directly; tests are left out). The target opens a few lines below the top, and **‹ Back** returns to where you were; a file without changes opens read-only. TS/JS uses the repo's own TypeScript (`node_modules/typescript`), so answers and colours match VS Code; other languages follow imports, the receiver's type, supertypes, overloads and Lombok accessors, and list the candidates when two places are equally likely. In the terminal, **Go to** on a line lists every name on it. Java gets IDE accuracy, Lombok included, once `jdtls` is installed (`brew install jdtls`): a review starts it for the checkouts whose Java it changes, each with its own index (about a minute the first time; the rules answer meanwhile).
+- **Go to definition and usages**: click a name in the code for its menu: where it is used, **Go to definition** (and **Go to type** for a variable); where it is declared, **Show usages** (one usage opens directly; tests are left out). The target opens a few lines below the top, and **‹ Back** returns to where you were; a file without changes opens read-only. TS/JS uses the repo's own TypeScript (`node_modules/typescript`), so answers and colours match VS Code; other languages follow imports, the receiver's type, supertypes, overloads and Lombok accessors, and list the candidates when two places are equally likely. In the terminal, **Go to** on a line lists every name on it. Java gets IDE accuracy, Lombok included, once `jdtls` is on PATH (see Requirements): a review starts it for the checkouts whose Java it changes, each with its own index in the plugin's data folder (about a minute the first time; the rules answer meanwhile).
 - **Infra files**: Terraform `var.`/`local.`/`module.`/`data.` and resource references go to their declaration in the same module (and `source` to the module); Helm `.Values.a.b` opens the key in `values.yaml` and each environment's values file, `include` goes to its `define`; workflows follow `inputs.`, `needs`, `steps.<id>` and `uses: ./…`. Declarations list their uses, and YAML/HCL is coloured with templates inside strings.
 - **Setup**: on first use the pane asks which stacks you work with (ticked from your repos), shows what each needs here, and can ask Claude to install it; later a one-line hint shows when an open file's tool is missing.
 
@@ -59,7 +59,11 @@ Findings from a PR review open that PR's checkout (as `/changes pr` does), not y
 
 - `git`
 - The `gh` CLI, signed in (`gh auth login`), for PR mode
-- Optional, for exact Go to and usages (setup offers to install them on first use): `jdtls` for Java, Node.js for TypeScript/JavaScript (it uses the repo's own `node_modules/typescript`)
+- Optional, for exact Go to and usages (setup offers to install them on first use):
+  - Node.js, for TypeScript/JavaScript (it uses the repo's own `node_modules/typescript`): `brew install node`, your Linux package manager, or `winget install OpenJS.NodeJS.LTS` on Windows.
+  - `jdtls`, for Java (needs Java 21+): `brew install jdtls` on macOS; elsewhere unpack a release from [eclipse.jdt.ls](https://github.com/eclipse-jdtls/eclipse.jdt.ls) and put its `bin` folder on PATH (on Windows that is `jdtls.bat`, which needs Python 3.9+).
+
+The helpers answer only the mod that started them (a random token on every request): over a Unix socket on macOS and Linux, and over 127.0.0.1 on Windows. Files with CRLF line endings read as plain lines, and a file whose only change is its line endings is left out of the list. Nothing else needs setting up on Windows.
 
 ## Development
 

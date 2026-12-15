@@ -84,7 +84,8 @@ export type Chooser = { title: string; items: Place[]; side: Side; line: number 
 
 /** The line whose names show as go-to-definition chips, once looked up; line 0 when none. */
 /** `word` set: the menu of one clicked name; empty: every name on the line. */
-export type Pick = { side: Side; line: number; text: string; isResolving: boolean; found: Definition[]; declared: string[]; word: string }
+/** `wordCol` is the clicked word's column (1-based), absent for a whole-line pick and in values an earlier version kept. */
+export type Pick = { side: Side; line: number; text: string; isResolving: boolean; found: Definition[]; declared: string[]; word: string; wordCol?: number }
 
 /** A place to come back to after following a definition. */
 export type Stop = { repo: string; file: string; top: number; peek: Selected; whole: boolean; side: Side; line: number }

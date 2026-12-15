@@ -2,6 +2,8 @@
 
 import type { EngineInterface } from 'claude-code'
 
+import { which } from './host'
+
 type Engine = EngineInterface
 
 export type StackId = 'java' | 'ts' | 'kotlin' | 'python' | 'go' | 'terraform' | 'helm' | 'actions'
@@ -40,17 +42,14 @@ export function detectStacks(files: string[]): StackId[] {
 
 /** Which tools are on this machine, as the mod would find them. */
 export async function checkTools($: Engine): Promise<Tools> {
-  const out = await $.process
-    .run(['sh', '-c', 'for p in "$(command -v jdtls)" /opt/homebrew/bin/jdtls /usr/local/bin/jdtls; do [ -x "$p" ] && echo jdtls && break; done; command -v node >/dev/null && echo node'], { timeoutMs: 10000 })
-    .catch(() => null)
-  const lines = (out?.stdout ?? '').split('\n').map(l => l.trim())
-  return { jdtls: lines.includes('jdtls'), node: lines.includes('node') }
+  const [jdtls, node] = await Promise.all([which($, 'jdtls').catch(() => ''), which($, 'node').catch(() => '')])
+  return { jdtls: !!jdtls, node: !!node }
 }
 
 const INSTALL: Record<Tool, string> = {
   jdtls:
-    'jdtls (the Eclipse Java language server; it needs Java 21 or newer): on macOS `brew install jdtls`, elsewhere the package manager or the releases at https://github.com/eclipse-jdtls/eclipse.jdt.ls. Afterwards `command -v jdtls` must print its path.',
-  node: 'Node.js: on macOS `brew install node`, elsewhere the package manager or https://nodejs.org. Afterwards `command -v node` must print its path.',
+    'jdtls (the Eclipse Java language server; it needs Java 21 or newer): on macOS `brew install jdtls`; on Linux the package manager or Homebrew; on Windows, or where no package has it, the release archive from https://github.com/eclipse-jdtls/eclipse.jdt.ls unpacked with its `bin` folder added to PATH (Windows uses `bin\\jdtls.bat`, which needs Python 3.9 or newer). Afterwards `jdtls` must be found on PATH (`command -v jdtls`, or `where jdtls` on Windows).',
+  node: 'Node.js: on macOS `brew install node`; on Linux the package manager; on Windows `winget install OpenJS.NodeJS.LTS`; or the installer from https://nodejs.org. Afterwards `node --version` must work in a new terminal.',
 }
 
 /** The request Claude gets for the missing tools: what to install and how to check it, nothing else. */

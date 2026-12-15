@@ -2,11 +2,14 @@
 
 import type { EngineInterface } from 'claude-code'
 import type { PrInfo, Side, Thread } from '../types'
+import { host, lf, toSlash } from './host'
 
 type Engine = EngineInterface
 
-function run($: Engine, argv: string[], cwd?: string, stdin?: string, timeoutMs = 120000) {
-  return $.process.run(argv, { cwd, stdin, timeoutMs })
+/** A command, its output with Windows line ends read as `\n`. */
+async function run($: Engine, argv: string[], cwd?: string, stdin?: string, timeoutMs = 120000) {
+  const r = await $.process.run(argv, { cwd, stdin, timeoutMs })
+  return { ...r, stdout: lf(r.stdout), stderr: lf(r.stderr) }
 }
 
 // A first full clone or a refetch of a large repo can take minutes; the host allows at most 10.
@@ -72,6 +75,8 @@ function git($: Engine, cwd: string, args: string[]) {
 
 /** A local clone of owner/repo: `<folder>/<repo>` or the session's repo when their origin matches, else a partial clone under ~/.claude. */
 async function findClone($: Engine, folder: string, sessionRepo: string, pr: Omit<PrInfo, 'worktree'>) {
+  folder = toSlash(folder)
+  sessionRepo = sessionRepo && toSlash(sessionRepo)
   const matches = async (dir: string) => {
     const r = await git($, dir, ['remote', 'get-url', 'origin']).catch(() => null)
     return !!r && r.exitCode === 0 && new RegExp(`[/:]${pr.owner}/${pr.repo}(\\.git)?/?$`, 'i').test(r.stdout.trim())
@@ -79,7 +84,8 @@ async function findClone($: Engine, folder: string, sessionRepo: string, pr: Omi
   // The session may sit inside another repo, so its siblings count too.
   const parent = sessionRepo.slice(0, sessionRepo.lastIndexOf('/'))
   for (const dir of [`${folder}/${pr.repo}`, parent && `${parent}/${pr.repo}`, sessionRepo].filter(Boolean)) if (await matches(dir)) return dir
-  const home = (await run($, ['printenv', 'HOME'])).stdout.trim()
+  const { home } = await host($)
+  if (!home) throw new Error(`Could not find your home folder to clone ${pr.owner}/${pr.repo} into; clone it beside this session's repo instead.`)
   const dir = `${home}/.claude/change-review/clones/${pr.owner}/${pr.repo}`
   // Claude Code turns off git's lazy fetching, so a partial clone can't check a PR out: make it whole.
   if (await matches(dir)) {
@@ -109,10 +115,10 @@ export async function checkout($: Engine, folder: string, sessionRepo: string, p
   const ref = `refs/change-review/pr-${pr.number}`
   const fetched = await git($, clone, ['fetch', '--no-tags', 'origin', `+refs/pull/${pr.number}/head:${ref}`, `+refs/heads/${pr.base}:refs/change-review/base-${pr.number}`])
   if (fetched.exitCode !== 0) throw new Error(`git fetch failed in ${clone}: ${fetched.stderr.trim()}`)
-  const worktree = `${clone.slice(0, clone.lastIndexOf('/'))}/.change-review/${pr.repo}-pr-${pr.number}`
+  const worktree = `${toSlash(clone).slice(0, toSlash(clone).lastIndexOf('/'))}/.change-review/${pr.repo}-pr-${pr.number}`
   const has = await git($, worktree, ['rev-parse', '--show-toplevel']).catch(() => null)
   const moved =
-    has && has.exitCode === 0 && has.stdout.trim() === worktree
+    has && has.exitCode === 0 && toSlash(has.stdout.trim()) === toSlash(worktree)
       ? await git($, worktree, ['checkout', '--quiet', '--detach', ref])
       : await git($, clone, ['worktree', 'add', '--quiet', '--detach', worktree, ref])
   if (moved.exitCode !== 0) throw new Error(`Could not check out ${pr.owner}/${pr.repo}#${pr.number}: ${moved.stderr.trim()}`)
