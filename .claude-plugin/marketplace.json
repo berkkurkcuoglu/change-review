@@ -1,0 +1,15 @@
+{
+  "name": "change-review",
+  "owner": {
+    "name": "change-review"
+  },
+  "plugins": [
+    {
+      "name": "change-review",
+      "source": "./",
+      "description": "IntelliJ-style review pane: /changes shows git changes or a ticket's PRs side by side; comment on lines, go to definitions, tick files, send comments to Claude or post them to GitHub, see code review findings on their lines.",
+      "version": "0.4.0"
+    }
+  ],
+  "description": "The change-review mod for Claude Code: an IDE-style review pane for git changes and pull requests."
+}
