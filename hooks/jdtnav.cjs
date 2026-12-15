@@ -12,8 +12,26 @@ const crypto = require('crypto')
 const { spawn, spawnSync } = require('child_process')
 const { pathToFileURL, fileURLToPath } = require('url')
 
+// `--reap <helper pid> <server pid>`: the watcher below, not a helper.
+if (process.argv[2] === '--reap') reap(Number(process.argv[3]), Number(process.argv[4]))
 const [socket, repo, launcher, lombok, dataDir] = process.argv.slice(2)
-main()
+if (socket !== '--reap') main()
+
+/**
+ * Windows ends a killed process at once, so a helper that is killed runs no cleanup and jdtls (cmd, python, java)
+ * would live on. A small detached watcher ends jdtls's process tree as soon as the helper is gone, however it went.
+ */
+function reap(helperPid, serverPid) {
+  const killTree = pid => spawnSync('taskkill', ['/pid', String(pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true })
+  setInterval(() => {
+    if (isAlive(helperPid)) return
+    killTree(serverPid)
+    // The shell (cmd) often dies with the helper; python and java live on, still naming it as their parent.
+    const orphans = spawnSync('powershell', ['-NoProfile', '-c', `(Get-CimInstance Win32_Process -Filter "ParentProcessId=${serverPid}").ProcessId`], { encoding: 'utf8', windowsHide: true })
+    for (const pid of String(orphans.stdout || '').split(/\s+/).filter(Boolean)) killTree(pid)
+    process.exit(0)
+  }, 2000)
+}
 
 // One helper per checkout: the first to create the lock file (atomically) owns it; a lock whose owner is gone is taken over.
 function main() {
@@ -68,6 +86,9 @@ const stopServer = () => {
   else server.kill()
 }
 server.on('exit', () => process.exit(0))
+if (process.platform === 'win32' && server.pid) {
+  spawn(process.execPath, [__filename, '--reap', String(process.pid), String(server.pid)], { detached: true, stdio: 'ignore', windowsHide: true }).unref()
+}
 for (const sig of ['SIGTERM', 'SIGINT', 'SIGHUP']) process.on(sig, () => (stopServer(), process.exit(0)))
 process.on('exit', stopServer)
 

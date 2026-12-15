@@ -48,7 +48,7 @@ export async function checkTools($: Engine): Promise<Tools> {
 
 const INSTALL: Record<Tool, string> = {
   jdtls:
-    'jdtls (the Eclipse Java language server; it needs Java 21 or newer): on macOS `brew install jdtls`; on Linux the package manager or Homebrew; on Windows, or where no package has it, the release archive from https://github.com/eclipse-jdtls/eclipse.jdt.ls unpacked with its `bin` folder added to PATH (Windows uses `bin\\jdtls.bat`, which needs Python 3.9 or newer). Afterwards `jdtls` must be found on PATH (`command -v jdtls`, or `where jdtls` on Windows).',
+    'jdtls (the Eclipse Java language server; current releases need Java 25 or newer, which `JAVA_HOME` should point at when an older Java comes first on PATH): on macOS `brew install jdtls`; on Linux the package manager or Homebrew; on Windows, or where no package has it, the release archive from https://github.com/eclipse-jdtls/eclipse.jdt.ls unpacked with its `bin` folder added to PATH (Windows uses `bin\\jdtls.bat`, which needs Python 3.9 or newer). Afterwards `jdtls` must be found on PATH (`command -v jdtls`, or `where jdtls` on Windows).',
   node: 'Node.js: on macOS `brew install node`; on Linux the package manager; on Windows `winget install OpenJS.NodeJS.LTS`; or the installer from https://nodejs.org. Afterwards `node --version` must work in a new terminal.',
 }
 
