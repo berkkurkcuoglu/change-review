@@ -118,6 +118,18 @@ A ticket key, Jira link or PR link also works without `pr`.
 
 ## Pull requests
 
+**Open a PR:** `/changes pr #1`, a link or `owner/repo#N`
+
+<img src="docs/media/pr-open.gif" width="860" alt="Typing /changes pr #1 opens the pull request in the pane, checked out in its own worktree; files open side by side and a Viewed tick syncs with GitHub">
+
+**Let Claude review it, and keep the findings you agree with**
+
+<img src="docs/media/pr-findings.gif" width="860" alt="/code-review pr #1 runs; the findings land under their lines in the PR; Add as comment keeps one, Dismiss drops another">
+
+**Add your own comments and post one review to GitHub**
+
+<img src="docs/media/pr-submit.gif" width="860" alt="A comment on line 7, more findings kept, then Submit review posts them to GitHub as one review; they come back as GitHub's own comments">
+
 Each PR is checked out into its own git worktree in a `.change-review/` folder beside your clone (for example `~/dev/.change-review/my-service-pr-591`), so your branch and uncommitted work are not touched, and Go to can read it. It uses your clone at `<folder>/<repo>` or beside the session's repo, or else makes a full clone under `~/.claude/change-review/clones/`.
 
 - GitHub's line comments show under their lines.
