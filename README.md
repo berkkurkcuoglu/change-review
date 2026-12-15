@@ -24,7 +24,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/media/hero.gif" width="860" alt="Typing /changes opens a pane beside the chat with every changed file; a file opens side by side, then unified, then side by side again">
+  <img src="https://github.com/berkkurkcuoglu/change-review/releases/download/media/hero.gif" width="860" alt="Typing /changes opens a pane beside the chat with every changed file; a file opens side by side, then unified, then side by side again">
 </p>
 
 Claude edits a dozen files in a minute. Reading those changes in the chat, one tool call at a time, is slow and easy to get wrong. **change-review** puts them in one pane, the way your IDE's review view does: every changed file in a tree, each diff side by side, and everything you need to answer back on the exact line.
@@ -47,25 +47,25 @@ You need `git` on PATH, and for pull requests the [GitHub CLI](https://cli.githu
 
 Click a line number, write a note, and **Send to Claude** sends every comment as one prompt, with file and line.
 
-<img src="docs/media/comment.gif" width="860" alt="Clicking a line number opens a comment box; Send to Claude sends the comment as a prompt">
+<img src="https://github.com/berkkurkcuoglu/change-review/releases/download/media/comment.gif" width="860" alt="Clicking a line number opens a comment box; Send to Claude sends the comment as a prompt">
 
 ### Go to definition, and back
 
 Click any name for **Go to definition**, **Go to type** or **Show usages**. TypeScript answers come from your repo's own compiler, as in VS Code; [many other languages](#what-it-understands) work too.
 
-<img src="docs/media/go-to-definition.gif" width="860" alt="Clicking loadUser offers Go to definition; user.ts opens at the function; Back returns to the diff">
+<img src="https://github.com/berkkurkcuoglu/change-review/releases/download/media/go-to-definition.gif" width="860" alt="Clicking loadUser offers Go to definition; user.ts opens at the function; Back returns to the diff">
 
 ### Tick files off as you go
 
 **Mark as reviewed** ticks the file and opens the next one. Go to works in config as well as code: here, a Terraform variable.
 
-<img src="docs/media/review-progress.gif" width="860" alt="Mark as reviewed ticks each file and opens the next; Go to definition also works in a Terraform file; the counter reaches 5/5 reviewed">
+<img src="https://github.com/berkkurkcuoglu/change-review/releases/download/media/review-progress.gif" width="860" alt="Mark as reviewed ticks each file and opens the next; Go to definition also works in a Terraform file; the counter reaches 5/5 reviewed">
 
 ### Code review findings on their lines
 
 Run `/code-review`, or ask for any review: the findings land under the lines they are about, with **Add as comment** and **Dismiss**.
 
-<img src="docs/media/findings.gif" width="860" alt="After a code review, two findings appear under their lines; Add as comment turns each into a review comment, then Send to Claude sends them back">
+<img src="https://github.com/berkkurkcuoglu/change-review/releases/download/media/findings.gif" width="860" alt="After a code review, two findings appear under their lines; Add as comment turns each into a review comment, then Send to Claude sends them back">
 
 ## Review pull requests
 
@@ -73,19 +73,19 @@ Run `/code-review`, or ask for any review: the findings land under the lines the
 
 `/changes pr #1`, a PR link, `owner/repo#N`, or a ticket key such as `PROJ-123` for every PR of that ticket. Each PR is checked out in its own worktree, so your branch is never touched; **Viewed** ticks stay in sync with GitHub.
 
-<img src="docs/media/pr-open.gif" width="860" alt="Typing /changes pr #1 opens the pull request in the pane, checked out in its own worktree; files open side by side and a Viewed tick syncs with GitHub">
+<img src="https://github.com/berkkurkcuoglu/change-review/releases/download/media/pr-open.gif" width="860" alt="Typing /changes pr #1 opens the pull request in the pane, checked out in its own worktree; files open side by side and a Viewed tick syncs with GitHub">
 
 ### Let Claude review it, keep what you agree with
 
 `/code-review pr #1` puts Claude's findings on the PR's own lines.
 
-<img src="docs/media/pr-findings.gif" width="860" alt="/code-review pr #1 runs; the findings land under their lines in the PR; Add as comment keeps one, Dismiss drops another">
+<img src="https://github.com/berkkurkcuoglu/change-review/releases/download/media/pr-findings.gif" width="860" alt="/code-review pr #1 runs; the findings land under their lines in the PR; Add as comment keeps one, Dismiss drops another">
 
 ### Post one review to GitHub
 
 Add your own comments next to the findings you kept, then **Submit review…**: Comment, Approve or Request changes, posted after you confirm. GitHub's comments then show under their lines.
 
-<img src="docs/media/pr-submit.gif" width="860" alt="A comment on line 7, more findings kept, then Submit review posts them to GitHub as one review; they come back as GitHub's own comments">
+<img src="https://github.com/berkkurkcuoglu/change-review/releases/download/media/pr-submit.gif" width="860" alt="A comment on line 7, more findings kept, then Submit review posts them to GitHub as one review; they come back as GitHub's own comments">
 
 ## Commands
 
