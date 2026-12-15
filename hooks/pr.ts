@@ -52,7 +52,10 @@ export async function resolvePrs($: Engine, given: string, sessionRepo: string):
   const ticket = /\b([A-Z][A-Z0-9]+-\d+)\b/.exec(arg)?.[1] ?? ''
   if (!ticket) throw new Error(`"${arg}" is not a PR link, owner/repo#N, #N, a ticket key like PROJ-123 or a Jira link.`)
   arg = ticket
-  const owners = (await gh($, ['api', 'user/orgs', '--jq', '.[].login'])).split('\n').filter(Boolean)
+  // Your own account and every organization you belong to: never all of GitHub, which a search with no owner would be.
+  const [me, orgs] = await Promise.all([gh($, ['api', 'user', '--jq', '.login']), gh($, ['api', '--paginate', 'user/orgs', '--jq', '.[].login'])])
+  const owners = [...new Set([me, ...orgs.split('\n')].map(o => o.trim()).filter(Boolean))]
+  if (!owners.length) throw new Error('Could not tell which GitHub account to search; check `gh auth status`.')
   const search = async (state: string[]) =>
     JSON.parse(
       await gh($, ['search', 'prs', arg, ...owners.flatMap(o => ['--owner', o]), ...state, '--json', 'number,repository,title,state', '--limit', '30']),

@@ -435,7 +435,8 @@ test('/changes pr TICKET: checks the PR out, shows GitHub threads and Viewed, po
     calls.push(`${cwd}$ ${cmd} ${args}`)
     const ok = (stdout: string, exitCode = 0, stderr = '') => ({ value: { exitCode, stdout, stderr, isStdoutTruncated: false, isStderrTruncated: false } })
     if (cmd === 'gh') {
-      if (args === 'api user/orgs --jq .[].login') return ok('o\n')
+      if (args === 'api user --jq .login') return ok('me\n')
+      if (args === 'api --paginate user/orgs --jq .[].login') return ok('o\n')
       if (args.startsWith('search prs PROJ-1')) return ok(JSON.stringify(args.includes('--state open') ? [{ number: 5, title: 'PROJ-1 | Fix the thing', state: 'OPEN', repository: { nameWithOwner: 'o/app' } }, { number: 9, title: 'PROJ-12 | other', state: 'OPEN', repository: { nameWithOwner: 'o/app' } }] : []))
       if (args.startsWith('pr view 5 -R o/app')) return ok(JSON.stringify(PR_META))
       if (args.startsWith('api --paginate repos/o/app/pulls/5/comments'))
@@ -1106,7 +1107,8 @@ test('a review of a ticket opens its PRs from your clone beside the session repo
     calls.push(`${cwd}$ ${cmd} ${args}`)
     const ok = (stdout: string, exitCode = 0, stderr = '') => ({ value: { exitCode, stdout, stderr, isStdoutTruncated: false, isStderrTruncated: false } })
     if (cmd === 'gh') {
-      if (args === 'api user/orgs --jq .[].login') return ok('o\n')
+      if (args === 'api user --jq .login') return ok('me\n')
+      if (args === 'api --paginate user/orgs --jq .[].login') return ok('o\n')
       if (args.startsWith('search prs PROJ-1')) return ok(JSON.stringify([{ number: 5, title: 'PROJ-1 | Fix the thing', state: 'OPEN', repository: { nameWithOwner: 'o/app' } }, { number: 7, title: 'PROJ-1 | Other side', state: 'OPEN', repository: { nameWithOwner: 'o/other' } }]))
       if (args.startsWith('search prs PROJ-2')) return ok('[]')
       if (args.startsWith('pr view 7 -R o/other')) return ok(JSON.stringify({ ...PR_META, number: 7, url: 'https://github.com/o/other/pull/7', title: 'PROJ-1 | Other side' }))
@@ -1143,6 +1145,8 @@ test('a review of a ticket opens its PRs from your clone beside the session repo
   // More findings for the same ticket don't open its PRs again.
   await $.tool.call({ tool: 'mcp__change-review__show_review_findings', pr: 'PROJ-1', findings: [{ file: 'src/a.ts', line: 3, title: 'again' }] } as never)
   expect(calls.filter(c => c.includes('search prs')).length).toBe(1)
+  // Your own account and your organizations, never all of GitHub.
+  expect(calls.find(c => c.includes('search prs'))).toContain('--owner me --owner o')
 
   // A key the prompt named that has no PR stays quiet; the findings land where they can.
   const before = toasts.length

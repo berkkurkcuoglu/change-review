@@ -1,6 +1,24 @@
 {
   "name": "change-review",
-  "version": "0.5.0",
-  "description": "IntelliJ-style review pane: /changes shows git changes or a ticket's PRs side by side; comment on lines, go to definitions, tick files, send comments to Claude or post them to GitHub, see code review findings on their lines.",
+  "version": "0.5.1",
+  "description": "IDE-style review pane: /changes shows git changes or a ticket's PRs side by side; comment on lines, go to definitions, tick files, send comments to Claude or post them to GitHub, see code review findings on their lines.",
+  "author": {
+    "name": "Berk Kurkcuoglu",
+    "url": "https://github.com/berkkurkcuoglu"
+  },
+  "homepage": "https://github.com/berkkurkcuoglu/change-review",
+  "repository": "https://github.com/berkkurkcuoglu/change-review",
+  "keywords": [
+    "code-review",
+    "diff",
+    "pull-request",
+    "github",
+    "go-to-definition"
+  ],
+  "network": {
+    "hosts": [
+      "127.0.0.1"
+    ]
+  },
   "types": "./types/index.d.ts"
 }

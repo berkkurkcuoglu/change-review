@@ -1,15 +1,20 @@
 {
   "name": "change-review",
   "owner": {
-    "name": "change-review"
+    "name": "Berk Kurkcuoglu",
+    "url": "https://github.com/berkkurkcuoglu"
   },
+  "description": "The change-review mod for Claude Code: an IDE-style review pane for git changes and pull requests.",
   "plugins": [
     {
       "name": "change-review",
       "source": "./",
-      "description": "IntelliJ-style review pane: /changes shows git changes or a ticket's PRs side by side; comment on lines, go to definitions, tick files, send comments to Claude or post them to GitHub, see code review findings on their lines.",
-      "version": "0.5.0"
+      "description": "IDE-style review pane: /changes shows git changes or a ticket's PRs side by side; comment on lines, go to definitions, tick files, send comments to Claude or post them to GitHub, see code review findings on their lines.",
+      "version": "0.5.1",
+      "author": {
+        "name": "Berk Kurkcuoglu",
+        "url": "https://github.com/berkkurkcuoglu"
+      }
     }
-  ],
-  "description": "The change-review mod for Claude Code: an IDE-style review pane for git changes and pull requests."
+  ]
 }
