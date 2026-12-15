@@ -9,7 +9,7 @@
     {
       "name": "change-review",
       "source": "./",
-      "description": "IDE-style review pane: /changes shows git changes or a ticket's PRs side by side; comment on lines, go to definitions, tick files, send comments to Claude or post them to GitHub, see code review findings on their lines.",
+      "description": "Review Claude's changes like in your IDE: /changes opens a side-by-side diff pane with line comments you send to Claude, go to definition and usages, reviewed ticks, GitHub pull request reviews, and code review findings on their lines.",
       "version": "0.5.1",
       "author": {
         "name": "Berk Kurkcuoglu",

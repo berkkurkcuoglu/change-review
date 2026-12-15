@@ -1,8 +1,67 @@
-# change-review
+<p align="center">
+  <img src=".claude-plugin/icon.png" width="112" alt="change-review icon: two side-by-side diff panes and a comment bubble">
+</p>
 
-An IDE-style code review pane for Claude Code. `/changes` opens a pane beside the chat with a folder tree of changed files and their diff, unified or side by side. Comment on lines and send the comments to Claude, or post them to GitHub as a pull request review. Jump to definitions and usages, tick files as reviewed, and see code review findings on their lines.
+<h1 align="center">change-review</h1>
 
-It is a Claude Code mod (hooks and a pane, no skills), so it runs in Claude Code only: best in the desktop app, and the terminal works too. It runs on macOS, Linux and Windows.
+<p align="center">
+  <b>Review what Claude changed, like you would in your IDE, without leaving Claude Code.</b><br>
+  A side-by-side diff pane with line comments, go to definition, reviewed ticks and GitHub pull request reviews.
+</p>
+
+<p align="center">
+  <img alt="Claude Code plugin" src="https://img.shields.io/badge/Claude%20Code-plugin-d97757">
+  <img alt="macOS, Linux, Windows" src="https://img.shields.io/badge/runs%20on-macOS%20%7C%20Linux%20%7C%20Windows-4c6ef5">
+  <img alt="MIT license" src="https://img.shields.io/badge/license-MIT-2ea44f">
+</p>
+
+<p align="center">
+  <img src="docs/media/hero.gif" width="860" alt="Typing /changes opens a pane beside the chat with every changed file; a file opens side by side, then unified, then side by side again">
+</p>
+
+```
+/plugin install change-review --marketplace berkkurkcuoglu/change-review
+```
+
+## Why
+
+Claude edits a dozen files in a minute. Reading those changes in the chat, one tool call at a time, is slow and easy to get wrong. **change-review** puts them in one place, the way an IDE's review view does:
+
+- **See every change at once**: a folder tree of the files Claude touched, each diff side by side or unified.
+- **Talk back on the exact line**: click a line number, write a comment, and **Send to Claude** sends all of them as one prompt.
+- **Understand before you approve**: click any name to **Go to definition**, **Go to type** or **Show usages**, in application code and in the config around it (see [what it understands](#what-it-understands)).
+- **Review pull requests too**: `/changes pr PROJ-123` opens every PR of a ticket in its own worktree, shows GitHub's comments on their lines, keeps Viewed in sync, and posts your review when you confirm.
+- **Findings where they belong**: a code review's findings, from `/code-review` or any review prompt, land on their lines with **Add as comment** and **Dismiss**.
+
+## A one-minute tour
+
+**Comment on a line, send it to Claude**
+
+<img src="docs/media/comment.gif" width="860" alt="Clicking a line number opens a comment box; Send to Claude sends the comment as a prompt">
+
+**Go to definition, and back**
+
+<img src="docs/media/go-to-definition.gif" width="860" alt="Clicking loadUser offers Go to definition; user.ts opens at the function; Back returns to the diff">
+
+**Tick files off as you go, in any language**
+
+<img src="docs/media/review-progress.gif" width="860" alt="Mark as reviewed ticks each file and opens the next; Go to definition also works in a Terraform file; the counter reaches 5/5 reviewed">
+
+**Code review findings on their lines**
+
+<img src="docs/media/findings.gif" width="860" alt="After a code review, two findings appear under their lines; Add as comment turns each into a review comment, then Send to Claude sends them back">
+
+## What it understands
+
+Diffs, comments, reviewed ticks, findings and pull requests work for **any file in any git repo**. Go to definition and usages go as deep as each language allows:
+
+| Files | Go to definition, type and usages |
+|---|---|
+| TypeScript, JavaScript | Exact, from the repo's own TypeScript (as in VS Code), colours included; built-in rules without Node.js or on TypeScript 7 |
+| Java | Exact with jdtls, Lombok included; built-in rules meanwhile |
+| Kotlin, Python, Go | Built-in rules: imports, the receiver's type, supertypes, overloads; candidates listed when two places are equally likely |
+| Terraform, Helm, GitHub Actions | References to their declarations, values files, jobs and steps, and back |
+| Most other languages | Best effort: common declaration patterns (`class`, `fn`, `def`, `func`, `const`, …) |
 
 ## Install
 
@@ -20,13 +79,15 @@ claude plugin install change-review --marketplace berkkurkcuoglu/change-review
 
 Start a new session afterwards and type `/changes`.
 
+change-review is a Claude Code mod (hooks and a pane, no skills), so it runs in Claude Code only: best in the desktop app, and the terminal works too.
+
 ## Requirements
 
 - `git` on PATH.
 - For pull requests: the [GitHub CLI](https://cli.github.com) (`gh`), signed in with `gh auth login`.
 - Optional, for exact Go to and usages (the setup card offers to have Claude install them):
   - **Node.js**, for TypeScript and JavaScript. It uses the repo's own `node_modules/typescript` (TypeScript 6 or older; TypeScript 7 has no JavaScript language-service API yet, so those repos use the built-in rules). Install with `brew install node`, your Linux package manager, or `winget install OpenJS.NodeJS.LTS` on Windows.
-  - **jdtls**, for Java (needs Java 21 or newer). `brew install jdtls` on macOS; elsewhere unpack a release from [eclipse.jdt.ls](https://github.com/eclipse-jdtls/eclipse.jdt.ls) and put its `bin` folder on PATH. On Windows that is `jdtls.bat`, which also needs Python 3.9 or newer.
+  - **jdtls**, for Java (current releases need Java 25 or newer; set `JAVA_HOME` to it if an older Java comes first on PATH). `brew install jdtls` on macOS; elsewhere unpack a release from [eclipse.jdt.ls](https://github.com/eclipse-jdtls/eclipse.jdt.ls) and put its `bin` folder on PATH. On Windows that is `jdtls.bat`, which also needs Python 3.9 or newer.
 
 Without them, Go to and usages still work from built-in rules for Java, Kotlin, TypeScript/JavaScript, Python, Go, Terraform, Helm and GitHub Actions.
 
