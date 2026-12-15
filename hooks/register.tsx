@@ -252,9 +252,9 @@ async function loadDiff($: Engine, keepPlace: boolean) {
 /** A short fingerprint of what a view shows, so colours worked out for one version of a file are never laid on another. */
 export function viewSig(view: DiffView) {
   const text = view.kind === 'hunks' ? view.hunks.join('\n') : view.kind === 'text' ? view.text : ''
-  let h = 5381
-  for (let i = 0; i < text.length; i++) h = ((h << 5) + h + text.charCodeAt(i)) | 0
-  return `${text.length}.${(h >>> 0).toString(36)}`
+  let hash = 5381
+  for (let i = 0; i < text.length; i++) hash = ((hash << 5) + hash + text.charCodeAt(i)) | 0
+  return `${text.length}.${(hash >>> 0).toString(36)}`
 }
 const colorKey = (at: Selected, view: DiffView) => `${at.repo}::${at.file}::${viewSig(view)}`
 

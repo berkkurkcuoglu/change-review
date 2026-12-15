@@ -152,11 +152,16 @@ Findings from a PR review open that PR's checkout, not your local changes. The P
 
 ### What it runs and what it sends
 
-- **Commands on your machine**: `git` in the repos it shows; `gh` for pull requests; Node.js and jdtls helpers for Go to, when installed. On Windows it also uses `where` and `cmd` to find tools and your home folder.
+- **Programs it runs, and why**: `git` in the repos it shows, to list changes, read diffs and make PR worktrees; `gh` for pull requests; `node` with the bundled `hooks/tsnav.cjs`, which loads your repo's own TypeScript for Go to and colours; `jdtls` with the bundled `hooks/jdtnav.cjs`, for Java. On Windows it also uses `where` and `cmd` to find those tools and your home folder. It runs nothing else, and nothing it runs is downloaded.
 - **GitHub**: only through `gh`, and only in PR mode. It reads PRs, their comments and Viewed state, and writes only Viewed ticks you set and reviews you confirm with **Submit review…**.
-- **Helpers**: each one answers only the mod that started it, with a random token on every request, over a Unix socket on macOS and Linux and over 127.0.0.1 on Windows. They stop when the session ends.
-- **Prompts to Claude**: your comments when you press **Send to Claude**; an ask for a review's findings, as described above; and, from the setup card, an ask to install the tools you picked, one by one with your approval.
-- **Stored**: your setup choices, in Claude Code's plugin storage. Nothing else is stored or sent anywhere.
+- **Credentials**: `git` and `gh` use their own sign-in (`gh auth login`). The mod never reads a token, a key or a credential from your environment.
+- **Helpers**: the Node and jdtls helpers run on your machine and read only the repo they were started for. The mod sends them file paths, line and column numbers, and gets back places in your code. Each one answers only the mod that started it, with a random token on every request, over a Unix socket on macOS and Linux and over 127.0.0.1 on Windows. They stop when the session ends. Nothing leaves your machine this way.
+- **Prompts to Claude**:
+  - **Send to Claude**: your comments, each with its file, line and the code on that line.
+  - A review's findings: when a review prompt or command runs, a note beside the review's first tool result asking Claude to send its findings through the mod's `show_review_findings` tool; and when `/changes` opens after a review that sent none, a prompt asking for them.
+  - The setup card: an ask to install the tools you picked, which Claude does one by one with your approval.
+- **What it watches**: every slash command and prompt you submit, only to notice that one asks for a review; they pass on unchanged. Each tool call's result, to mark the files Claude edits and to place a review's findings; during a review, it adds the findings note above to the first result. It never changes what a tool call does, and never a permission or a setting.
+- **Stored**: your setup choices, in Claude Code's plugin storage; PR checkouts, until `/changes pr done`. Nothing else is stored or sent anywhere.
 
 ### Development
 
